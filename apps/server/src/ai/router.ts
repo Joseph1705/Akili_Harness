@@ -5,7 +5,7 @@
  *   needs the organization's recorded consent. In "local" mode only a model on our own servers is used.
  * - Tiers: a light model for short, simple work; a heavy model for long or complex work (tools, long documents).
  * - Order of providers follows the organization's offer (Entreprise: Claude first; Entrepreneur: DeepSeek first),
- *   then the others configured on this server. A provider that fails (unavailable, rate limit, refusal) is
+ *   then OpenRouter, then the others configured on this server. A provider that fails (unavailable, rate limit, refusal) is
  *   skipped and the next one is tried; every attempt is a step of the run.
  * - A monthly token ceiling per organization protects against runaway cost.
  * - External providers only ever receive pseudonymised text (pseudonymize.ts).
@@ -26,14 +26,13 @@ export interface AiSettings {
   mode: 'external' | 'local'
   use_for_extraction: boolean
   use_for_chat: boolean
-  whatsapp_drafts: boolean
   monthly_token_limit: number | null
 }
 
-export const DEFAULT_SETTINGS: AiSettings = { enabled: false, mode: 'external', use_for_extraction: true, use_for_chat: true, whatsapp_drafts: false, monthly_token_limit: null }
+export const DEFAULT_SETTINGS: AiSettings = { enabled: false, mode: 'external', use_for_extraction: true, use_for_chat: true, monthly_token_limit: null }
 
 export async function aiSettings(db: Db, orgId: string): Promise<AiSettings> {
-  return (await db.get<AiSettings>('SELECT enabled, mode, use_for_extraction, use_for_chat, whatsapp_drafts, monthly_token_limit FROM ai_settings WHERE org_id = ?', orgId)) ?? { ...DEFAULT_SETTINGS }
+  return (await db.get<AiSettings>('SELECT enabled, mode, use_for_extraction, use_for_chat, monthly_token_limit FROM ai_settings WHERE org_id = ?', orgId)) ?? { ...DEFAULT_SETTINGS }
 }
 
 interface Candidate { provider: ModelProvider; models: { light: string; heavy: string } }
@@ -50,6 +49,7 @@ export function serverProviders(app: FastifyInstance): Partial<Record<ProviderId
     found = {}
     if (cfg.anthropic) found.anthropic = { provider: anthropicProvider(cfg.anthropic), models: cfg.anthropic.models }
     if (cfg.deepseek) found.deepseek = { provider: openAiCompatibleProvider('deepseek', cfg.deepseek, true), models: cfg.deepseek.models }
+    if (cfg.openrouter) found.openrouter = { provider: openAiCompatibleProvider('openrouter', cfg.openrouter, true), models: cfg.openrouter.models }
     if (cfg.local) found.local = { provider: openAiCompatibleProvider('local', cfg.local, cfg.local.external), models: cfg.local.models }
     providerCache.set(cfg, found)
   }
@@ -66,7 +66,7 @@ export interface AiAccess {
   order: ProviderId[]
 }
 
-export async function aiAccess(app: FastifyInstance, orgId: string, purpose: 'chat' | 'extraction' | 'whatsapp' = 'chat'): Promise<AiAccess> {
+export async function aiAccess(app: FastifyInstance, orgId: string, purpose: 'chat' | 'extraction' = 'chat'): Promise<AiAccess> {
   const { db } = app.deps
   const settings = await aiSettings(db, orgId)
   const consent = (await consentState(db, orgId)).external_model
@@ -74,20 +74,19 @@ export async function aiAccess(app: FastifyInstance, orgId: string, purpose: 'ch
   const available = serverProviders(app)
   // The "local" slot counts as ours only when it runs on our network (config.ts); otherwise it is one more external provider.
   const ownLocal = Boolean(available.local) && !app.deps.config.ai.local?.external
-  const preferred: ProviderId[] = settings.mode === 'local' ? ['local'] : plan === 'solo' ? ['deepseek', 'anthropic', 'local'] : ['anthropic', 'deepseek', 'local']
+  const preferred: ProviderId[] = settings.mode === 'local' ? ['local'] : plan === 'solo' ? ['deepseek', 'anthropic', 'openrouter', 'local'] : ['anthropic', 'deepseek', 'openrouter', 'local']
   const order = preferred.filter(p => available[p] && ((p === 'local' && ownLocal) || consent) && !(settings.mode === 'local' && !ownLocal))
   const deny = (reason: string): AiAccess => ({ allowed: false, reason, settings, externalConsent: consent, order })
   if (!settings.enabled) return deny("L'intelligence artificielle est désactivée pour votre organisation. Un administrateur peut l'activer dans Paramètres › Intelligence artificielle.")
   if (purpose === 'extraction' && !settings.use_for_extraction) return deny("La lecture des documents par l'IA est désactivée : lecture locale uniquement.")
   if (purpose === 'chat' && !settings.use_for_chat) return deny("L'assistant conversationnel est désactivé pour votre organisation.")
-  if (purpose === 'whatsapp' && !settings.whatsapp_drafts) return deny("Les brouillons de réponse WhatsApp par l'IA sont désactivés.")
   if (settings.mode === 'local' && !ownLocal) return deny("Le mode local est choisi, mais aucun modèle n'est installé sur nos propres serveurs.")
   if (settings.mode === 'external' && !consent && !ownLocal) return deny("L'organisation n'a pas donné son consentement à l'envoi de données (pseudonymisées) à un fournisseur de modèle externe.")
   if (order.length === 0) return deny("Aucun modèle de langage n'est configuré sur ce serveur.")
   return { allowed: true, reason: null, settings, externalConsent: consent, order }
 }
 
-export function chooseTier(task: 'chat' | 'extraction' | 'whatsapp' | 'title', signals: { chars: number; tools?: number; retrieved?: number }): Tier {
+export function chooseTier(task: 'chat' | 'extraction' | 'title', signals: { chars: number; tools?: number; retrieved?: number }): Tier {
   if (task === 'title') return 'light'
   if (task === 'extraction') return signals.chars > 4_000 ? 'heavy' : 'light'
   if ((signals.tools ?? 0) > 0 || (signals.retrieved ?? 0) > 2 || signals.chars > 3_000) return 'heavy'

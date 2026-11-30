@@ -1,5 +1,7 @@
 # [NOM_MARQUE] — harness d'agents IA souverain
 
+> **Installer le projet sur un ordinateur, pas à pas (WhatsApp, Gmail, IA, présentation) : [`INSTALLATION.md`](INSTALLATION.md).**
+
 Plateforme d'agents IA pour les entreprises et les cabinets comptables africains (RDC d'abord), construite sur
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (MIT) **sans modifier son cœur**.
 Mission : [`DIRECTIVES.md`](DIRECTIVES.md). Directives d'origine : [`PROMPT_ULTIME_HARNESS.md`](PROMPT_ULTIME_HARNESS.md).
@@ -16,8 +18,11 @@ propose les données d'une facture, **une personne vérifie**, **le code calcule
 - **Factures** : à partir de rapports d'activité et de contrats, de tout document commercial, ou à la main ;
   remise, statut de paiement, recherche, partage par lien expirant, historique.
 - **Harness d'agents** : instructions versionnées, base de connaissances avec sources, outils MCP, Gmail,
-  Google Sheets, WhatsApp, validation humaine de toute action sortante, routage de modèles avec repli,
+  Google Sheets, validation humaine de toute action sortante, routage de modèles avec repli,
   pseudonymisation avant tout envoi externe, suivi de chaque exécution.
+- **Tickets lus dans WhatsApp et Gmail** : WhatsApp relié par QR code depuis l'application (lecture seule,
+  « Réinitialiser » pour un nouveau QR code), e-mails filtrés ; file des tickets regroupés par contrat, une facture
+  sur les tickets choisis. Écran **Santé** pour vérifier que tout fonctionne.
 - **Organisations isolées** : rôles (propriétaire, admin, opérateur, lecteur, comptable externe), fichiers et
   secrets chiffrés, journal d'audit, export des données.
 
@@ -36,7 +41,7 @@ exemples) : [`docs/credits-technique.md`](docs/credits-technique.md). Décisions
 
 [`docs/guides/deploiement.md`](docs/guides/deploiement.md) : `cp .env.example .env`, remplir, puis
 `docker compose up -d --build` (Caddy + application + PostgreSQL avec pgvector). Les clés des services (IA, SasPay,
-Google, WhatsApp) se collent ensuite dans le navigateur : **Administration › Clés API et services**.
+Google, OpenRouter) se collent ensuite dans le navigateur : **Administration › Clés API et services**.
 
 ## Développer en local
 

@@ -36,7 +36,7 @@ function serverEnvReads(): string[] {
   return names
 }
 /** Addresses overridable only so tests can talk to local fake servers (config.ts). */
-const TEST_ONLY = ['GOOGLE_AUTH_URL', 'GOOGLE_TOKEN_URL', 'GOOGLE_USERINFO_URL', 'GOOGLE_REVOKE_URL', 'GOOGLE_GMAIL_BASE', 'GOOGLE_SHEETS_BASE', 'WHATSAPP_GRAPH_BASE']
+const TEST_ONLY = ['GOOGLE_AUTH_URL', 'GOOGLE_TOKEN_URL', 'GOOGLE_USERINFO_URL', 'GOOGLE_REVOKE_URL', 'GOOGLE_GMAIL_BASE', 'GOOGLE_SHEETS_BASE', 'OPENROUTER_BASE_URL']
 
 describe('settings template for a new server (.env.example)', () => {
   it('is kept in git, since the deployment guide starts by copying it', () => {

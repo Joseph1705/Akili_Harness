@@ -12,16 +12,21 @@ import { HttpError } from './errors.js'
 import { registerRoutes } from './routes.js'
 import { createMailer, type Mailer } from './auth/mailer.js'
 import { reloadSettings } from './settings/store.js'
+import { WhatsAppLinks, type WaDriver } from './connectors/whatsapp-link.js'
+import { baileysDriver } from './connectors/whatsapp-baileys.js'
 
 export interface AppDeps {
   config: Config
   db: Db
   mailer?: Mailer
+  /** WhatsApp Web driver; tests pass a stand-in (no network). */
+  whatsappDriver?: WaDriver
 }
 
 declare module 'fastify' {
   interface FastifyInstance {
     deps: Required<AppDeps>
+    whatsapp: WhatsAppLinks
   }
 }
 
@@ -29,7 +34,7 @@ declare module 'fastify' {
 export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 
 export async function buildApp(input: AppDeps): Promise<FastifyInstance> {
-  const deps: Required<AppDeps> = { ...input, mailer: input.mailer ?? createMailer(input.config) }
+  const deps: Required<AppDeps> = { ...input, mailer: input.mailer ?? createMailer(input.config), whatsappDriver: input.whatsappDriver ?? baileysDriver }
   const app = Fastify({
     logger: input.config.env === 'test' ? false : {
       level: 'info',
@@ -40,6 +45,9 @@ export async function buildApp(input: AppDeps): Promise<FastifyInstance> {
     trustProxy: input.config.env === 'production',
   })
   app.decorate('deps', deps)
+  app.decorate('whatsapp', new WhatsAppLinks(app, deps.whatsappDriver))
+  // Sockets closed, sessions kept: they reconnect at the next start.
+  app.addHook('onClose', async () => { await app.whatsapp.closeAll() })
   // Keys saved in Administration › Clés API et services, over the .env file. Values that cannot be used are left out
   // (and shown there): a bad saved value never stops the server.
   await reloadSettings(deps, message => app.log.warn(message))

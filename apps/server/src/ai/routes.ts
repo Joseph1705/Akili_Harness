@@ -39,6 +39,7 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
       providers: {
         anthropic: ai.anthropic ? { light: ai.anthropic.models.light, heavy: ai.anthropic.models.heavy } : null,
         deepseek: ai.deepseek ? { light: ai.deepseek.models.light, heavy: ai.deepseek.models.heavy } : null,
+        openrouter: ai.openrouter ? { light: ai.openrouter.models.light, heavy: ai.openrouter.models.heavy } : null,
         local: ai.local ? { light: ai.local.models.light, heavy: ai.local.models.heavy } : null,
         embeddings: ai.embeddings ? { model: ai.embeddings.model, external: ai.embeddings.external } : null,
       },
@@ -49,14 +50,14 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
     const org = orgOf(request, CAN.configure)
     const body = z.object({
       enabled: z.boolean(), mode: z.enum(['external', 'local']), use_for_extraction: z.boolean(), use_for_chat: z.boolean(),
-      whatsapp_drafts: z.boolean(), monthly_token_limit: z.number().int().min(1000).max(1_000_000_000).nullable(),
+      monthly_token_limit: z.number().int().min(1000).max(1_000_000_000).nullable(),
     }).strict().parse(request.body)
-    await db.run(`INSERT INTO ai_settings (org_id, enabled, mode, use_for_extraction, use_for_chat, whatsapp_drafts, monthly_token_limit, updated_by, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, now())
+    await db.run(`INSERT INTO ai_settings (org_id, enabled, mode, use_for_extraction, use_for_chat, monthly_token_limit, updated_by, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, now())
       ON CONFLICT (org_id) DO UPDATE SET enabled = excluded.enabled, mode = excluded.mode, use_for_extraction = excluded.use_for_extraction,
-        use_for_chat = excluded.use_for_chat, whatsapp_drafts = excluded.whatsapp_drafts, monthly_token_limit = excluded.monthly_token_limit,
+        use_for_chat = excluded.use_for_chat, monthly_token_limit = excluded.monthly_token_limit,
         updated_by = excluded.updated_by, updated_at = now()`,
-    org.id, body.enabled, body.mode, body.use_for_extraction, body.use_for_chat, body.whatsapp_drafts, body.monthly_token_limit, request.user!.id)
+    org.id, body.enabled, body.mode, body.use_for_extraction, body.use_for_chat, body.monthly_token_limit, request.user!.id)
     await audit(db, { orgId: org.id, userId: request.user!.id }, 'ai.settings_updated', 'organization', org.id, body)
     return { settings: await aiSettings(db, org.id) }
   })
@@ -134,7 +135,7 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/ai/runs', async (request) => {
     const org = orgOf(request, CAN.configure)
-    const q = z.object({ purpose: z.enum(['chat', 'extraction', 'embedding', 'eval', 'whatsapp']).optional(), status: z.string().max(20).optional() }).parse(request.query)
+    const q = z.object({ purpose: z.enum(['chat', 'extraction', 'embedding', 'eval', 'whatsapp', 'ticket']).optional(), status: z.string().max(20).optional() }).parse(request.query)
     return {
       runs: await db.all(`SELECT r.id, r.purpose, r.status, r.provider, r.model, r.tier, r.prompt_version, r.input_tokens, r.output_tokens, r.cache_read_tokens,
         r.cached, r.duration_ms, r.error, r.created_at, a.name AS agent_name, u.email AS user_email,

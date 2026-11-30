@@ -11,6 +11,8 @@ const db = await openDb(config.databaseUrl)
 const app = await buildApp({ config, db })
 const worker = await startWorker(app)
 await app.listen({ host: config.host, port: config.port })
+// WhatsApp links that were open before the restart come back by themselves.
+await app.whatsapp.restoreAll()
 app.log.info(`prêt sur ${config.publicOrigin} (${config.env})${config.smtp ? '' : ' — e-mails dans la console'}`)
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

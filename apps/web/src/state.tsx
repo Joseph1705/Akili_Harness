@@ -15,7 +15,7 @@ export interface Me {
   }
   orgs: Array<{ id: string; name: string; plan: string; role: Role }>
   platformAdmin: boolean
-  app: { brand: string; hostingLabel: string; models: { deepseek: boolean; anthropic: boolean } }
+  app: { brand: string; hostingLabel: string; models: { deepseek: boolean; anthropic: boolean; openrouter?: boolean } }
 }
 
 export interface PublicConfig { brand: string; hostingLabel: string; supportEmail: string | null; version: string }

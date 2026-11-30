@@ -18,10 +18,12 @@ import { billingRoutes, sasPayWebhookRoutes } from './billing/payments.js'
 import { aiRoutes } from './ai/routes.js'
 import { knowledgeRoutes } from './knowledge/routes.js'
 import { mcpRoutes } from './mcp/routes.js'
-import { connectorRoutes, whatsappRoutes, whatsappWebhookRoutes } from './connectors/routes.js'
+import { connectorRoutes } from './connectors/routes.js'
+import { ticketRoutes } from './tickets/routes.js'
+import { healthRoutes, platformHealthRoutes } from './health.js'
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
-export const APP_VERSION = '0.4.0'
+export const APP_VERSION = '0.5.0'
 
 export async function registerRoutes(app: FastifyInstance): Promise<void> {
   const { db, config } = app.deps
@@ -49,7 +51,8 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       if (session) {
         request.user = session.user
         request.sessionId = session.sessionId
-        request.org = session.org
+        // The operator never works inside a client's space, whatever memberships the database still holds.
+        request.org = config.platformAdmins.includes(session.user.email) ? undefined : session.org
       }
     }
     // Costly endpoints: per organization (uploads) and per person (questions to the AI).
@@ -74,12 +77,13 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   await app.register(sessionRoutes)
   await app.register(platformRoutes, { prefix: '/platform' })
   await app.register(platformSettingsRoutes, { prefix: '/platform/settings' })
+  await app.register(platformHealthRoutes, { prefix: '/platform/health' })
   await app.register(billingRoutes, { prefix: '/billing' })
   await app.register(sasPayWebhookRoutes, { prefix: '/webhooks' })
-  await app.register(whatsappWebhookRoutes, { prefix: '/webhooks' })
   await app.register(aiRoutes)
   await app.register(knowledgeRoutes, { prefix: '/knowledge' })
   await app.register(mcpRoutes, { prefix: '/mcp' })
   await app.register(connectorRoutes, { prefix: '/connectors' })
-  await app.register(whatsappRoutes, { prefix: '/whatsapp' })
+  await app.register(ticketRoutes, { prefix: '/tickets' })
+  await app.register(healthRoutes, { prefix: '/health' })
 }

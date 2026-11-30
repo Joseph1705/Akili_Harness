@@ -18,4 +18,6 @@ export async function purgeExpired(db: Db, config: Config): Promise<void> {
     WHERE created_at < now() - make_interval(days => ?) AND (request_excerpt IS NOT NULL OR response_excerpt IS NOT NULL)`, config.aiLogRetentionDays)
   await db.run('UPDATE ai_run_steps SET detail = NULL WHERE created_at < now() - make_interval(days => ?) AND detail IS NOT NULL', config.aiLogRetentionDays)
   await db.run("UPDATE payment_events SET payload = NULL WHERE received_at < now() - interval '180 days' AND payload IS NOT NULL")
+  // Messages that gave no ticket (small talk, personal messages read through the linked WhatsApp): kept 7 days.
+  await db.run("DELETE FROM inbound_messages WHERE status = 'ignored' AND received_at < now() - interval '7 days' AND NOT EXISTS (SELECT 1 FROM job_tickets t WHERE t.message_id = inbound_messages.id)")
 }

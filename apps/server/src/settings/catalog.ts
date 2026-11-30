@@ -7,7 +7,7 @@
 import { isOurNetworkAddress } from '../config.js'
 import { badRequest } from '../errors.js'
 
-export type SectionId = 'anthropic' | 'deepseek' | 'other_model' | 'embeddings' | 'saspay' | 'google' | 'whatsapp' | 'platform'
+export type SectionId = 'anthropic' | 'deepseek' | 'openrouter' | 'other_model' | 'embeddings' | 'saspay' | 'google' | 'platform'
 export type FieldKind = 'secret' | 'text' | 'url' | 'email' | 'int' | 'select'
 
 export interface SettingField {
@@ -66,9 +66,21 @@ export const SECTIONS: readonly SettingSection[] = [
     ],
   },
   {
+    id: 'openrouter',
+    title: 'OpenRouter',
+    description: "Une seule clé pour les modèles de nombreux fournisseurs. Clé à créer sur openrouter.ai, rubrique Keys. Indiquez le nom exact du modèle tel qu'affiché sur openrouter.ai (ex. anthropic/claude-3-haiku), puis « Tester ». Fournisseur externe : il ne sert qu'aux organisations qui ont consenti, et ne reçoit que du texte pseudonymisé.",
+    testable: true,
+    fields: [
+      { key: 'OPENROUTER_API_KEY', label: 'Clé API', kind: 'secret', placeholder: 'sk-or-…' },
+      { key: 'AKILI_OPENROUTER_MODEL_HEAVY', label: 'Modèle lourd (documents longs, outils)', kind: 'text', placeholder: 'fournisseur/modèle', pattern: { re: /^[a-z0-9][\w.-]*\/[\w.:-]+$/i, example: 'anthropic/claude-3-haiku' } },
+      { key: 'AKILI_OPENROUTER_MODEL_LIGHT', label: 'Modèle léger (facultatif)', kind: 'text', placeholder: 'Sans valeur : le modèle lourd', pattern: { re: /^[a-z0-9][\w.-]*\/[\w.:-]+$/i, example: 'meta-llama/llama-3.2-3b-instruct' } },
+    ],
+    check: needs('OPENROUTER_API_KEY', 'AKILI_OPENROUTER_MODEL_HEAVY', 'Indiquez le nom du modèle lourd OpenRouter (ex. anthropic/claude-3-haiku).'),
+  },
+  {
     id: 'other_model',
     title: 'Autre modèle (compatible OpenAI)',
-    description: "OpenAI, Mistral, Gemini, Groq, OpenRouter, ou un modèle installé chez nous (Ollama). Une adresse hors de notre réseau est un fournisseur externe : il ne sert qu'aux organisations qui ont consenti, et ne reçoit que du texte pseudonymisé.",
+    description: "OpenAI, Mistral, Gemini, Groq, ou un modèle installé chez nous (Ollama). Une adresse hors de notre réseau est un fournisseur externe : il ne sert qu'aux organisations qui ont consenti, et ne reçoit que du texte pseudonymisé.",
     testable: true,
     fields: [
       {
@@ -117,18 +129,6 @@ export const SECTIONS: readonly SettingSection[] = [
       { key: 'GOOGLE_CLIENT_SECRET', label: 'Code secret du client', kind: 'secret' },
     ],
     check: together('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', "Renseignez l'ID client et le code secret Google ensemble (ou retirez les deux)."),
-  },
-  {
-    id: 'whatsapp',
-    title: 'WhatsApp Business (Meta)',
-    description: "Application Meta de la plateforme WhatsApp Business. Chaque organisation connecte ensuite son propre numéro (identifiant du numéro et jeton) dans ses paramètres.",
-    testable: false,
-    fields: [
-      { key: 'WHATSAPP_APP_SECRET', label: "Clé secrète de l'application Meta", kind: 'secret' },
-      { key: 'WHATSAPP_VERIFY_TOKEN', label: 'Jeton de vérification du webhook', kind: 'text', help: "Un mot de passe que vous choisissez, à recopier tel quel chez Meta avec l'URL de rappel." },
-      { key: 'WHATSAPP_GRAPH_VERSION', label: "Version de l'API Graph", kind: 'text', placeholder: 'v23.0', pattern: { re: /^v\d{1,3}\.\d{1,2}$/, example: 'v23.0' } },
-    ],
-    check: together('WHATSAPP_APP_SECRET', 'WHATSAPP_VERIFY_TOKEN', "Renseignez la clé secrète de l'application et le jeton de vérification ensemble (ou retirez les deux)."),
   },
   {
     id: 'platform',

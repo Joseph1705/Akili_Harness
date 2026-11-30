@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { audit } from '../audit.js'
-import { CAN, orgOf, userOf, type Role } from '../auth/context.js'
+import { CAN, isOperator, operatorForbidden, orgOf, userOf, type Role } from '../auth/context.js'
 import { topup } from '../credits.js'
 import { badRequest, notFound } from '../errors.js'
 import { getBlob, putBlob } from '../storage/blobs.js'
@@ -41,6 +41,7 @@ export async function orgRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/orgs', async (request) => {
     const user = userOf(request)
+    if (isOperator(request)) throw operatorForbidden()
     const body = z.object({ kind: z.enum(['company', 'individual']), name: text(160).min(2).optional() }).strict().parse(request.body)
     if (body.kind === 'company' && !body.name) throw badRequest("Indiquez le nom de l'entreprise.")
     const id = randomUUID()
@@ -58,6 +59,7 @@ export async function orgRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/orgs/switch', async (request) => {
     const user = userOf(request)
+    if (isOperator(request)) throw operatorForbidden()
     const { orgId } = z.object({ orgId: z.string().uuid() }).parse(request.body)
     const member = await db.get<{ role: Role }>('SELECT role FROM memberships WHERE user_id = ? AND org_id = ?', user.id, orgId)
     if (!member) throw notFound('Espace')
@@ -138,6 +140,7 @@ export async function orgRoutes(app: FastifyInstance): Promise<void> {
   app.post('/orgs/current/members', async (request) => {
     const org = orgOf(request, CAN.configure)
     const body = z.object({ email: z.string().trim().toLowerCase().email().max(254), role: z.enum(ROLES).exclude(['owner']) }).strict().parse(request.body)
+    if (config.platformAdmins.includes(body.email)) throw badRequest("Cette adresse est celle d'un opérateur de la plateforme : elle ne peut pas rejoindre une entreprise.")
     await db.tx(async tx => {
       await tx.run('INSERT INTO users (id, email) VALUES (?, ?) ON CONFLICT (email) DO NOTHING', randomUUID(), body.email)
       const user = (await tx.get<{ id: string }>('SELECT id FROM users WHERE email = ?', body.email))!

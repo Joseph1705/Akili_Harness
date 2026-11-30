@@ -10,12 +10,11 @@ import { CAN, type OrgContext, type User } from '../auth/context.js'
 import type { Db } from '../db.js'
 import { forbidden, HttpError, notFound } from '../errors.js'
 import { gmailSend, sheetsAppend } from '../connectors/google.js'
-import { sendWhatsApp } from '../connectors/whatsapp.js'
 import { callTool } from '../mcp/service.js'
 import { addEvent } from '../sessions/events.js'
 
 export type Permission = 'read' | 'operate' | 'validate' | 'configure'
-export type ApprovalKind = 'gmail.send' | 'sheets.append' | 'whatsapp.send' | 'mcp.call'
+export type ApprovalKind = 'gmail.send' | 'sheets.append' | 'mcp.call'
 
 export function allowed(role: OrgContext['role'], permission: Permission): boolean {
   return (CAN[permission] as readonly string[]).includes(role)
@@ -38,7 +37,6 @@ type Executor = (app: FastifyInstance, orgId: string, payload: Record<string, un
 const EXECUTORS: Record<ApprovalKind, Executor> = {
   'gmail.send': (app, orgId, p) => gmailSend(app, orgId, { to: String(p.to), subject: String(p.subject), body: String(p.body) }),
   'sheets.append': (app, orgId, p) => sheetsAppend(app, orgId, { spreadsheetId: String(p.spreadsheetId), range: String(p.range), values: p.values as string[][] }),
-  'whatsapp.send': (app, orgId, p, ctx) => sendWhatsApp(app, orgId, String(p.conversationId), String(p.text), ctx.user.email, ctx.approvalId, typeof p.draftMessageId === 'string' ? p.draftMessageId : null),
   'mcp.call': async (app, orgId, p) => {
     const r = await callTool(app, orgId, String(p.toolId), (p.arguments ?? {}) as Record<string, unknown>)
     if (r.isError) throw new HttpError(502, 'tool_error', `L'outil a signalé une erreur : ${r.text.slice(0, 200)}`)
@@ -74,13 +72,12 @@ export async function decideApproval(app: FastifyInstance, org: OrgContext, user
   await audit(db, { orgId: org.id, userId: user.id }, decision === 'approve' ? 'approval.approved' : 'approval.rejected', 'approval', id, { kind: approval.kind })
   const note = async (text: string) => { if (approval.session_id) await addEvent(db, org.id, approval.session_id, 'system', { text }) }
   if (decision === 'reject') {
-    if (approval.kind === 'whatsapp.send' && typeof approval.payload.draftMessageId === 'string') {
-      await db.run("UPDATE whatsapp_messages SET status = 'rejected' WHERE id = ? AND org_id = ?", approval.payload.draftMessageId, org.id)
-    }
     await note(`Action refusée par ${user.email} : ${approval.summary}`)
     return { status: 'rejected' as const }
   }
   try {
+    // Kinds no longer offered (the former WhatsApp replies) are never executed.
+    if (!EXECUTORS[approval.kind]) throw new HttpError(409, 'unsupported', "Ce type d'action n'est plus pris en charge.")
     const result = await EXECUTORS[approval.kind](app, org.id, approval.payload, { approvalId: id, user })
     await db.run("UPDATE action_approvals SET status = 'executed', result = ? WHERE id = ?", JSON.stringify(result), id)
     await audit(db, { orgId: org.id, userId: user.id }, 'approval.executed', 'approval', id, { kind: approval.kind })

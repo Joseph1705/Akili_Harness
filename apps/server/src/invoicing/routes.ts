@@ -20,6 +20,7 @@ import { formatMoney, parseMoney } from './compute.js'
 import { buildDraft, type OrgTaxProfile } from './draft.js'
 import { nextNumber } from './numbering.js'
 import { idempotent, insertDraft, invoicePdf, loadInvoice, presentInvoice, type InvoiceRow } from './store.js'
+import { releaseTickets } from '../tickets/routes.js'
 
 const Id = z.object({ id: z.string().uuid() })
 const notDraft = () => new HttpError(409, 'not_draft', 'Cette facture a déjà été traitée.')
@@ -52,7 +53,7 @@ export async function invoiceRoutes(app: FastifyInstance): Promise<void> {
     const q = z.object({
       status: z.enum(['draft', 'validated', 'rejected']).optional(),
       payment: z.enum(['unpaid', 'partial', 'paid']).optional(),
-      source: z.enum(['report', 'document', 'manual']).optional(),
+      source: z.enum(['report', 'document', 'manual', 'tickets']).optional(),
       client: z.string().uuid().optional(),
       q: z.string().trim().max(80).optional(),
       from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -169,6 +170,8 @@ export async function invoiceRoutes(app: FastifyInstance): Promise<void> {
     const changed = await db.run("UPDATE invoices SET status = 'rejected', reject_reason = ?, decided_by = ?, decided_at = now() WHERE id = ? AND org_id = ? AND status = 'draft'",
       reason, request.user!.id, id, org.id)
     if (changed === 0) throw notDraft()
+    // An invoice made of tickets: they go back to the queue, to be invoiced again.
+    await releaseTickets(db, org.id, id)
     await audit(db, { orgId: org.id, userId: request.user!.id }, 'invoice.rejected', 'invoice', id)
     return { invoice: await presentInvoice(db, await loadInvoice(db, org.id, id)) }
   })

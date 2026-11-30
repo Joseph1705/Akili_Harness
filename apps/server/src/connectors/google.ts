@@ -170,6 +170,46 @@ export async function gmailSearch(app: FastifyInstance, orgId: string, query: st
   return out
 }
 
+/** One page of message ids matching a Gmail search (newest first). */
+export async function gmailListIds(app: FastifyInstance, orgId: string, query: string, pageToken: string | null): Promise<{ ids: string[]; next: string | null }> {
+  const base = googleConfig(app).gmailBase
+  const params = new URLSearchParams({ q: query.slice(0, 300), maxResults: '20', ...(pageToken ? { pageToken } : {}) })
+  const list = await googleApi(app, orgId, GOOGLE_SERVICES.gmail_read.scopes[0], `${base}/gmail/v1/users/me/messages?${params}`)
+  const ids = ((list.messages as Array<{ id: string }> | undefined) ?? []).map(m => m.id).filter(id => /^[A-Za-z0-9]{6,40}$/.test(id))
+  return { ids, next: typeof list.nextPageToken === 'string' ? list.nextPageToken : null }
+}
+
+export interface MailContent { id: string; from: string; subject: string; date: Date; text: string }
+
+interface MailPart { mimeType?: string; body?: { data?: string }; parts?: MailPart[] }
+
+/** Plain text of a message: its text/plain part, else its HTML without the tags. Attachments are not read. */
+export function mailText(payload: MailPart | undefined): string {
+  const decode = (data: string | undefined) => (data ? Buffer.from(data, 'base64url').toString('utf8') : '')
+  const find = (part: MailPart | undefined, type: string): string | null => {
+    if (!part) return null
+    if (part.mimeType === type && part.body?.data) return decode(part.body.data)
+    for (const child of part.parts ?? []) { const found = find(child, type); if (found) return found }
+    return null
+  }
+  const plain = find(payload, 'text/plain')
+  if (plain) return plain
+  const html = find(payload, 'text/html')
+  if (!html) return ''
+  return html.replace(/<(?:style|script)[\s\S]*?<\/(?:style|script)>/gi, ' ').replace(/<br\s*\/?>|<\/(?:p|div|tr|li|h\d)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"')
+    .replace(/[ \t]+/g, ' ').replace(/\n\s*\n\s*\n+/g, '\n\n').trim()
+}
+
+export async function gmailGet(app: FastifyInstance, orgId: string, id: string): Promise<MailContent> {
+  const base = googleConfig(app).gmailBase
+  const m = await googleApi(app, orgId, GOOGLE_SERVICES.gmail_read.scopes[0], `${base}/gmail/v1/users/me/messages/${id}?format=full`)
+  const payload = m.payload as (MailPart & { headers?: Array<{ name: string; value: string }> }) | undefined
+  const h = (name: string) => payload?.headers?.find(x => x.name.toLowerCase() === name.toLowerCase())?.value?.slice(0, 300) ?? ''
+  const internal = Number(m.internalDate ?? 0)
+  return { id, from: h('From'), subject: h('Subject'), date: internal > 0 ? new Date(internal) : new Date(), text: mailText(payload).slice(0, 20_000) }
+}
+
 /** RFC 2822 message; header injection refused. */
 export function mimeMessage(to: string, subject: string, body: string): string {
   if (/[\r\n]/.test(to) || /[\r\n]/.test(subject)) throw new HttpError(400, 'bad_request', 'Destinataire ou objet invalide.')

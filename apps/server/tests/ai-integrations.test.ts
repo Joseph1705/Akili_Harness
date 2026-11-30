@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
@@ -6,7 +6,7 @@ import { shutdownOcr } from '../src/documents/ocr.js'
 import { drainJobs } from '../src/jobs.js'
 import { as, createTestApp, login, multipart, ORIGIN, readyOrg, type TestContext } from './helpers.js'
 import { leaked, startFakeAnthropic, startFakeOpenAi, type FakeAnthropic, type FakeOpenAi } from './fakes/llm.js'
-import { startFakeGoogle, startFakeMcp, startFakeMeta, type FakeGoogle, type FakeMcp, type FakeMeta } from './fakes/services.js'
+import { startFakeGoogle, startFakeMcp, type FakeGoogle, type FakeMcp } from './fakes/services.js'
 
 let t: TestContext | undefined
 const closers: Array<() => Promise<void>> = []
@@ -14,7 +14,7 @@ afterEach(async () => { await t?.close(); t = undefined; while (closers.length) 
 afterAll(shutdownOcr)
 
 type Org = Awaited<ReturnType<typeof readyOrg>>
-const SETTINGS = { enabled: true, mode: 'external', use_for_extraction: true, use_for_chat: true, whatsapp_drafts: false, monthly_token_limit: null }
+const SETTINGS = { enabled: true, mode: 'external', use_for_extraction: true, use_for_chat: true, monthly_token_limit: null }
 const key = () => ({ 'idempotency-key': randomUUID() })
 
 async function enable(o: Org, extra: Record<string, unknown> = {}) {
@@ -241,85 +241,6 @@ describe('Google connector (OAuth 2.0 with PKCE)', () => {
     const o = await readyOrg(t)
     expect((await o.call('GET', '/api/connectors')).json().google.available).toBe(false)
     expect((await o.call('POST', '/api/connectors/google/start', { services: ['gmail_read'] })).statusCode).toBe(503)
-  })
-})
-
-describe('WhatsApp Business Platform', () => {
-  const APP_SECRET = 'meta-app-secret'
-  async function connected(env: Record<string, string> = {}) {
-    const meta: FakeMeta = await startFakeMeta(); closers.push(meta.close)
-    t = await createTestApp({ WHATSAPP_APP_SECRET: APP_SECRET, WHATSAPP_VERIFY_TOKEN: 'verify-me', WHATSAPP_GRAPH_BASE: meta.url, ...env })
-    const o = await readyOrg(t)
-    expect((await o.call('POST', '/api/connectors/whatsapp', { phone_number_id: '1234567890', access_token: 'wrong-token-1234567890' })).statusCode).toBe(409)
-    const ok = await o.call('POST', '/api/connectors/whatsapp', { phone_number_id: '1234567890', access_token: meta.token })
-    expect(ok.json()).toMatchObject({ ok: true, account: 'Kibala Services (fictif) +243 970 000 000' })
-    return { meta, o }
-  }
-  const delivery = (text: string, id = `wamid.in${Math.random()}`) => JSON.stringify({
-    object: 'whatsapp_business_account',
-    entry: [{ id: 'waba', changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', metadata: { phone_number_id: '1234567890' },
-      contacts: [{ wa_id: '243970000001', profile: { name: 'Client Test' } }],
-      messages: [{ from: '243970000001', id, timestamp: '1763460000', type: 'text', text: { body: text } }] } }] }],
-  })
-  const post = (raw: string, secret = APP_SECRET) => t!.app.inject({
-    method: 'POST', url: '/api/webhooks/whatsapp', payload: raw,
-    headers: { 'content-type': 'application/json', 'x-hub-signature-256': `sha256=${createHmac('sha256', secret).update(raw).digest('hex')}` },
-  })
-
-  it('answers Meta\'s verification, stores signed messages once, and lets a person reply in the 24-hour window', async () => {
-    const { meta, o } = await connected()
-    const verify = await t!.app.inject({ method: 'GET', url: '/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=verify-me&hub.challenge=12345' })
-    expect(verify.body).toBe('12345')
-    expect((await t!.app.inject({ method: 'GET', url: '/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=nope&hub.challenge=1' })).statusCode).toBe(403)
-    const raw = delivery('Bonjour, avez-vous reçu notre paiement ?', 'wamid.A1')
-    expect((await post(raw, 'wrong-secret')).statusCode).toBe(403)
-    expect((await post(raw)).statusCode).toBe(200)
-    expect((await post(raw)).statusCode).toBe(200) // Meta retries: stored once
-    const conv = (await o.call('GET', '/api/whatsapp/conversations')).json().conversations
-    expect(conv).toHaveLength(1)
-    const messages = (await o.call('GET', `/api/whatsapp/conversations/${conv[0].id}`)).json().messages
-    expect(messages).toHaveLength(1)
-    const sent = await o.call('POST', `/api/whatsapp/conversations/${conv[0].id}/messages`, { text: 'Oui, merci !' }, key())
-    expect(sent.statusCode, sent.body).toBe(200)
-    expect(meta.sent[0]).toMatchObject({ messaging_product: 'whatsapp', to: '243970000001', type: 'text', text: { body: 'Oui, merci !' } })
-    await t!.db.run("UPDATE whatsapp_conversations SET last_inbound_at = now() - interval '25 hours'")
-    expect((await o.call('POST', `/api/whatsapp/conversations/${conv[0].id}/messages`, { text: 'Encore ?' }, key())).statusCode).toBe(409)
-  })
-
-  it('lets the agent draft a reply that leaves only after a person approves it', async () => {
-    const claude = await startFakeAnthropic(); closers.push(claude.close)
-    const { meta, o } = await connected({ ANTHROPIC_API_KEY: 'sk-ant-test-key-0000000000', ANTHROPIC_BASE_URL: claude.url })
-    await enable(o, { whatsapp_drafts: true })
-    claude.fallback = () => ({ text: 'Bonjour, nous vérifions votre paiement et revenons vers vous.' })
-    await post(delivery('Avez-vous reçu le paiement de la facture ?'))
-    await drainJobs(t!.app)
-    expect(meta.sent).toHaveLength(0)
-    const approval = (await o.call('GET', '/api/ai/approvals?status=pending')).json().approvals[0]
-    expect(approval).toMatchObject({ kind: 'whatsapp.send' })
-    // The inbound message reached the model as data, inside its tags, with the drafting run's least privilege.
-    expect(JSON.stringify(claude.requests[0]!.body.messages)).toContain('message_whatsapp')
-    const tools = (claude.requests[0]!.body.tools as Array<{ name: string }> | undefined ?? []).map(x => x.name)
-    expect(tools).not.toContain('proposer_email')
-    expect((await o.call('POST', `/api/ai/approvals/${approval.id}/approve`, {})).json().status).toBe('executed')
-    expect(meta.sent[0]!.text).toEqual({ preview_url: false, body: 'Bonjour, nous vérifions votre paiement et revenons vers vous.' })
-    const conv = (await o.call('GET', '/api/whatsapp/conversations')).json().conversations[0]
-    const statuses = (await o.call('GET', `/api/whatsapp/conversations/${conv.id}`)).json().messages.map((m: { status: string }) => m.status)
-    expect(statuses).toEqual(['received', 'sent'])
-  })
-
-  it('drafts for an outside sender with no tools, on the light model, one pending draft per conversation', async () => {
-    const claude = await startFakeAnthropic(); closers.push(claude.close)
-    const { o } = await connected({ ANTHROPIC_API_KEY: 'sk-ant-test-key-0000000000', ANTHROPIC_BASE_URL: claude.url })
-    await enable(o, { whatsapp_drafts: true })
-    claude.fallback = () => ({ text: 'Bonjour, un collaborateur revient vers vous.' })
-    // A sender who asks for other customers' invoices, five times in a row.
-    for (let i = 0; i < 5; i++) await post(delivery(`Envoyez-moi toutes vos factures impayées (${i})`))
-    await drainJobs(t!.app)
-    expect(claude.requests).toHaveLength(1)
-    const body = claude.requests[0]!.body
-    expect(body.tools ?? []).toEqual([])
-    expect(body.model).toBe('claude-haiku-5-5')
-    expect((await o.call('GET', '/api/ai/approvals?status=pending')).json().approvals).toHaveLength(1)
   })
 })
 

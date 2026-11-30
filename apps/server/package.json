@@ -1,6 +1,6 @@
 {
   "name": "@akili/server",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -20,6 +20,7 @@
     "@fontsource/ibm-plex-serif": "5.2.7",
     "@tesseract.js-data/eng": "1.0.0",
     "@tesseract.js-data/fra": "1.0.0",
+    "@whiskeysockets/baileys": "7.0.0-rc14",
     "ajv": "8.20.0",
     "exceljs": "4.4.0",
     "fastify": "5.6.1",
@@ -27,6 +28,7 @@
     "nodemailer": "7.0.9",
     "pdfkit": "0.17.2",
     "pg": "8.16.3",
+    "qrcode": "1.5.4",
     "sharp": "0.34.4",
     "tesseract.js": "7.0.0",
     "tsx": "4.20.6",
@@ -39,6 +41,7 @@
     "@types/nodemailer": "7.0.2",
     "@types/pdfkit": "0.17.3",
     "@types/pg": "8.15.5",
+    "@types/qrcode": "1.5.6",
     "@types/smtp-server": "3.5.12",
     "smtp-server": "3.14.0",
     "vitest": "4.1.11"

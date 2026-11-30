@@ -7,7 +7,7 @@ interface Run { id: string; purpose: string; status: string; provider: string | 
 interface Step { kind: string; name: string; status: string; detail: Record<string, unknown> | null; duration_ms: number | null }
 interface Usage { days: Array<{ day: string; runs: number; tokens: number; errors: number; avg_ms: number }>; purposes: Array<{ purpose: string; runs: number; cached: number; ok: number }>; models: Array<{ provider: string; model: string; runs: number }> }
 
-const PURPOSE: Record<string, string> = { chat: 'Conversation', extraction: 'Lecture de document', embedding: 'Indexation', eval: 'Évaluation', whatsapp: 'Brouillon WhatsApp' }
+const PURPOSE: Record<string, string> = { chat: 'Conversation', extraction: 'Lecture de document', embedding: 'Indexation', eval: 'Évaluation', ticket: 'Lecture de ticket', whatsapp: 'Brouillon WhatsApp (ancien)' }
 const STATUS: Record<string, [string, string]> = { ok: ['Réussi', 'green'], error: ['Erreur', 'reject'], blocked: ['Bloqué', 'alert'], refused: ['Décliné', 'alert'], awaiting_approval: ['Attend une validation', 'alert'], running: ['En cours', 'neutral'] }
 const KIND: Record<string, string> = { model: 'Modèle', retrieval: 'Recherche', tool: 'Outil', guardrail: 'Garde-fou', approval: 'Validation demandée', fallback: 'Repli', cache: 'Cache', budget: 'Plafond' }
 

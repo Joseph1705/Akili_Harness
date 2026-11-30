@@ -19,7 +19,7 @@ export interface ToolSpec {
   input_schema: Record<string, unknown>
 }
 
-export type ProviderId = 'anthropic' | 'deepseek' | 'local'
+export type ProviderId = 'anthropic' | 'deepseek' | 'openrouter' | 'local'
 export type Effort = 'low' | 'medium' | 'high'
 
 export interface ModelRequest {

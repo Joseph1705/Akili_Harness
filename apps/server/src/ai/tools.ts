@@ -16,7 +16,7 @@ import { enabledTools, validateArguments } from '../mcp/service.js'
 import { allowed, requestApproval, type ApprovalKind, type Permission } from './approvals.js'
 import type { ToolSpec } from './types.js'
 
-/** `user` is null for runs no person started (WhatsApp drafts): they get read tools only. */
+/** `user` is null for runs no person started: they get read tools only. */
 export interface ToolContext { app: FastifyInstance; org: OrgContext; user: User | null; sessionId: string | null; runId: string }
 
 export interface ToolDef {

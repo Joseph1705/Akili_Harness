@@ -90,7 +90,7 @@ Caddy obtient le certificat HTTPS tout seul (quelques secondes) et le renouvelle
 | Sauvegarde manuelle | `./deploy/backup.sh` |
 | Sauvegarde chaque nuit à 2 h | `crontab -e`, puis `0 2 * * * /opt/akili/deploy/backup.sh >> /var/log/akili-backup.log 2>&1` |
 | Créditer une entreprise (paiement reçu autrement, geste commercial) | Menu **Administration** (adresses listées dans `AKILI_PLATFORM_ADMINS`) |
-| Ajouter ou changer une clé (IA, SasPay, Google, WhatsApp) | Menu **Administration › Clés API et services** : aucune commande |
+| Ajouter ou changer une clé (IA, OpenRouter, SasPay, Google) | Menu **Administration › Clés API et services** : aucune commande |
 
 Les sauvegardes restent sur le VPS (14 jours). Étape suivante : copie chiffrée chez un autre fournisseur (directive 4.4).
 
@@ -106,9 +106,12 @@ L'écran affiche aussi les adresses à déclarer chez chaque fournisseur (bouton
 | Service | À déclarer chez le fournisseur |
 |---|---|
 | Achat de crédits (SasPay) | URL du webhook : `https://app.votre-domaine.com/api/webhooks/saspay` |
-| IA : Claude, DeepSeek, autre modèle compatible OpenAI (OpenAI, Mistral, Gemini, Groq, Ollama) | — |
+| IA : Claude, DeepSeek, OpenRouter, autre modèle compatible OpenAI (OpenAI, Mistral, Gemini, Groq, Ollama) | — |
 | Gmail et Google Sheets | Client OAuth « Application Web », URI de redirection : `https://app.votre-domaine.com/api/connectors/google/callback` |
-| WhatsApp Business | URL de rappel : `https://app.votre-domaine.com/api/webhooks/whatsapp`, avec le même jeton de vérification |
+
+WhatsApp ne demande aucune clé : chaque organisation relie son numéro en scannant un QR code dans
+**Paramètres › Connecteurs** (ou l'écran **Santé**). Une seule instance de l'application doit tourner (c'est le cas
+avec `docker compose`), car c'est elle qui garde la liaison ouverte.
 
 Sans réglage, l'application affiche « non configuré » : rien n'est jamais simulé. Les mêmes clés peuvent encore être
 mises dans `.env` (variables décrites dans `.env.example`, puis `docker compose up -d`) : une valeur saisie à l'écran
@@ -122,7 +125,7 @@ signale (« À corriger »). Sur chaque section concernée, « Tout retirer », 
 clé maître en lieu sûr évite de devoir le faire.
 
 **Pour passer une clé de `.env` à l'écran** : la coller à l'écran d'abord, puis la retirer de `.env`. Attention aux
-réglages qui vont par deux (ID et secret Google, secret et jeton WhatsApp, adresse et modèle) : n'en laisser qu'un
+réglages qui vont par deux (ID et secret Google, clé et modèle OpenRouter, adresse et modèle) : n'en laisser qu'un
 dans `.env` empêche le serveur de démarrer. Retirer les deux de `.env`, ou aucun.
 
 ## 7. Avant la première vente

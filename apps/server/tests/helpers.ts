@@ -9,6 +9,7 @@ import { buildApp } from '../src/app.js'
 import type { Mailer, OutgoingMail } from '../src/auth/mailer.js'
 import { loadConfig, type Config } from '../src/config.js'
 import { openDb, type Db } from '../src/db.js'
+import type { WaDriver } from '../src/connectors/whatsapp-link.js'
 
 export const TEST_DATABASE_URL = process.env.AKILI_TEST_DATABASE_URL ?? 'postgresql://akili:akili@127.0.0.1:5432/akili'
 export const ORIGIN = 'http://localhost:3000'
@@ -58,7 +59,7 @@ export interface TestContext {
   close(): Promise<void>
 }
 
-export async function createTestApp(overrides: Record<string, string> = {}): Promise<TestContext> {
+export async function createTestApp(overrides: Record<string, string> = {}, extra: { whatsappDriver?: WaDriver } = {}): Promise<TestContext> {
   const dataDir = mkdtempSync(join(tmpdir(), 'akili-test-'))
   const config = loadConfig({
     NODE_ENV: 'test',
@@ -71,7 +72,7 @@ export async function createTestApp(overrides: Record<string, string> = {}): Pro
   })
   const { db, drop } = await testDb()
   const mailer = captureMailer()
-  const app = await buildApp({ config, db, mailer })
+  const app = await buildApp({ config, db, mailer, ...extra })
   await app.ready()
   return {
     app, db, config, mailer,

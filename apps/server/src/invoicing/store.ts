@@ -16,7 +16,7 @@ export interface Correction { code: string; before: string; after: string; note:
 
 export interface InvoiceRow {
   id: string; org_id: string; document_id: string | null; agent_id: string | null; client_id: string; contract_id: string | null; number: string
-  status: 'draft' | 'validated' | 'rejected'; source: 'report' | 'document' | 'manual'; currency: string; lines: InvoiceLine[]
+  status: 'draft' | 'validated' | 'rejected'; source: 'report' | 'document' | 'manual' | 'tickets'; currency: string; lines: InvoiceLine[]
   subtotal_cents: number; discount_cents: number; vat_rate_bp: number; vat_cents: number; total_cents: number
   issue_date: string; due_date: string; po_number: string | null; reference: string | null; period: string | null; notes: string | null
   checks: Check[]; decided_by: string | null; decided_at: string | null; reject_reason: string | null; corrections: Correction[]

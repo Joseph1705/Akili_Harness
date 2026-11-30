@@ -13,12 +13,12 @@ Navigateur ──HTTPS──▶ Caddy ──▶ app (Fastify : API /api + interf
                                  ├──▶ PostgreSQL 16 + pgvector (toutes les données, isolées par org_id)
                                  ├──▶ /data/blobs (fichiers chiffrés AES-256-GCM, une clé par organisation)
                                  └──▶ services externes, seulement s'ils sont configurés :
-                                      SMTP · SasPay · Anthropic / DeepSeek / modèle local · Google · WhatsApp (Meta)
+                                      SMTP · SasPay · Anthropic / DeepSeek / OpenRouter / modèle local · Google · WhatsApp Web (QR)
                                       · serveurs MCP des organisations · ClamAV
 ```
 
 - **Production** : `docker compose up -d --build` (guide : [`guides/deploiement.md`](guides/deploiement.md)).
-  Réglages : [`.env.example`](../.env.example). Les clés des services (IA, SasPay, Google, WhatsApp, textes de la
+  Réglages : [`.env.example`](../.env.example). Les clés des services (IA, SasPay, Google, textes de la
   plateforme) se règlent aussi dans **Administration › Clés API et services** : chiffrées en base, elles l'emportent
   sur `.env` et s'appliquent sans redémarrage (ADR 009).
 - **DeepSeek Harness** (`vendor/deepseek-harness`, figé en 0.2.2-rc.1) n'est pas modifié. Il sert au parcours
@@ -41,7 +41,9 @@ Navigateur ──HTTPS──▶ Caddy ──▶ app (Fastify : API /api + interf
 | `ai/` | routage des modèles, prompts versionnés, pseudonymisation, cache, outils, validations humaines, traces |
 | `knowledge/` | base de connaissances : ingestion, découpage, recherche hybride |
 | `mcp/` | serveurs MCP distants : découverte, validation, appels |
-| `connectors/` | Google (Gmail, Sheets) et WhatsApp Business Platform |
+| `connectors/` | Google (Gmail, Sheets), lecture des e-mails (`gmail-intake.ts`), WhatsApp par QR code (`whatsapp-link.ts`, pilote `whatsapp-baileys.ts`) |
+| `tickets/` | Lecture des tickets (`parse.ts`, `read.ts`), décisions du code (`evaluate.ts`), file et facture (`routes.ts`) |
+| `health.ts` | Écran Santé |
 | `security/` | chiffrement, secrets, protection SSRF, antivirus, garde-fous contre l'injection de prompt |
 | `jobs.ts`, `maintenance.ts`, `audit.ts` | file de tâches (`SKIP LOCKED`), rétention, journal d'audit |
 
@@ -119,8 +121,12 @@ limitée à une organisation.
   de chaque outil, rôle minimal par outil, validation humaine pour les outils sensibles.
 - **Google** : OAuth 2.0 avec PKCE et `state` à usage unique ; jetons chiffrés ; Gmail (lecture, envoi après
   validation), Sheets (ajout de lignes, sans injection de formules). Redirection : `/api/connectors/google/callback`.
-- **WhatsApp** (API Cloud officielle de Meta) : webhook `/api/webhooks/whatsapp` vérifié par
-  `X-Hub-Signature-256` ; messages stockés une fois ; réponses envoyées ou validées par une personne.
+- **WhatsApp** (ADR 010) : liaison type WhatsApp Web par QR code (Baileys, figé), **lecture seule** ; session
+  chiffrée en base ; « Réinitialiser » efface la session. Chaque message reçu est stocké une fois puis lu en tâche de
+  fond (`read_ticket`).
+- **Gmail (tickets)** : e-mails correspondant au filtre de l'organisation, lus toutes les 2 minutes depuis l'activation.
+- **Tickets** : un message → des tickets (modèle si autorisé, sinon motifs) ; contrat, prestation, doublons et statut
+  par le code ; facture brouillon sur les tickets choisis d'un contrat (1 crédit), validée comme les autres.
 - Sans identifiants : « non configuré », jamais simulé.
 
 ## Sécurité

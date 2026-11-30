@@ -30,11 +30,11 @@ const hintOf = (value: string | undefined) => value && value.length >= 16 ? `…
 const ACTIVE: Record<SectionId, (c: Config) => boolean> = {
   anthropic: c => Boolean(c.ai.anthropic),
   deepseek: c => Boolean(c.ai.deepseek),
+  openrouter: c => Boolean(c.ai.openrouter),
   other_model: c => Boolean(c.ai.local),
   embeddings: c => Boolean(c.ai.embeddings),
   saspay: c => Boolean(c.saspay),
   google: c => Boolean(c.connectors.google),
-  whatsapp: c => Boolean(c.connectors.whatsapp),
   platform: () => true,
 }
 
@@ -43,6 +43,7 @@ function statusText(c: Config, id: SectionId): string {
   switch (id) {
     case 'anthropic': return c.ai.anthropic ? `Actif · ${models(c.ai.anthropic.models)}` : 'Non configuré'
     case 'deepseek': return c.ai.deepseek ? `Actif · ${models(c.ai.deepseek.models)}` : 'Non configuré'
+    case 'openrouter': return c.ai.openrouter ? `Actif · fournisseur externe (consentement et pseudonymisation) · ${models(c.ai.openrouter.models)}` : 'Non configuré'
     case 'other_model': return c.ai.local
       ? `Actif · ${c.ai.local.external ? 'fournisseur externe (consentement et pseudonymisation)' : 'sur notre réseau'} · ${models(c.ai.local.models)}`
       : 'Non configuré'
@@ -55,7 +56,6 @@ function statusText(c: Config, id: SectionId): string {
       return `Actif · ${mode}${c.saspay.webhookSecret ? '' : ' · sans secret de webhook'}`
     }
     case 'google': return c.connectors.google ? 'Actif : les organisations peuvent connecter leur compte Google' : 'Non configuré'
-    case 'whatsapp': return c.connectors.whatsapp ? 'Actif : les organisations peuvent connecter leur numéro' : 'Non configuré'
     case 'platform': return `Nom affiché : ${c.brand}`
   }
 }
@@ -64,7 +64,6 @@ function urlsOf(c: Config, id: SectionId): Array<{ label: string; value: string 
   switch (id) {
     case 'saspay': return [{ label: 'URL du webhook à déclarer chez SasPay', value: `${c.publicOrigin}/api/webhooks/saspay` }]
     case 'google': return [{ label: 'URI de redirection autorisée, à déclarer chez Google', value: `${c.publicOrigin}/api/connectors/google/callback` }]
-    case 'whatsapp': return [{ label: "URL de rappel à déclarer chez Meta (avec le jeton de vérification)", value: `${c.publicOrigin}/api/webhooks/whatsapp` }]
     default: return []
   }
 }
@@ -176,7 +175,7 @@ export async function platformSettingsRoutes(app: FastifyInstance): Promise<void
 
   /** Each test is a real (tiny) call to a paid service: a few per person, then a pause. */
   const tests = new RateLimiter()
-  const PROVIDER: Partial<Record<SectionId, 'anthropic' | 'deepseek' | 'local'>> = { anthropic: 'anthropic', deepseek: 'deepseek', other_model: 'local' }
+  const PROVIDER: Partial<Record<SectionId, 'anthropic' | 'deepseek' | 'openrouter' | 'local'>> = { anthropic: 'anthropic', deepseek: 'deepseek', openrouter: 'openrouter', other_model: 'local' }
 
   app.post('/:section/test', async (request) => {
     const user = platformAdminOf(request, config)

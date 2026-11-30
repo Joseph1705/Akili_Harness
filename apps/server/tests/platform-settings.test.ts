@@ -64,13 +64,12 @@ describe('service keys from the interface', () => {
     const res = await ops('GET', '/api/platform/settings')
     expect(res.statusCode).toBe(200)
     const body = res.json() as { sections: SectionView[] }
-    expect(body.sections.map(s => s.id).sort()).toEqual(['anthropic', 'deepseek', 'embeddings', 'google', 'other_model', 'platform', 'saspay', 'whatsapp'])
+    expect(body.sections.map(s => s.id).sort()).toEqual(['anthropic', 'deepseek', 'embeddings', 'google', 'openrouter', 'other_model', 'platform', 'saspay'])
     expect(fieldOf(sectionOf(body, 'deepseek'), 'DEEPSEEK_API_KEY')).toMatchObject({ kind: 'secret', source: 'env', hint: '…7890', value: null })
     expect(sectionOf(body, 'deepseek').status).toBe('on')
     expect(sectionOf(body, 'anthropic').status).toBe('off')
     expect(res.body).not.toContain('sk-deepseek-from-env')
     expect(sectionOf(body, 'saspay').urls.map(u => u.value)).toContain(`${ORIGIN}/api/webhooks/saspay`)
-    expect(sectionOf(body, 'whatsapp').urls.map(u => u.value)).toContain(`${ORIGIN}/api/webhooks/whatsapp`)
     expect(sectionOf(body, 'google').urls.map(u => u.value)).toContain(`${ORIGIN}/api/connectors/google/callback`)
   })
 
@@ -123,7 +122,8 @@ describe('service keys from the interface', () => {
       ['other_model', { AKILI_LOCAL_MODEL_EXTERNAL: '0' }],
       ['deepseek', { SASPAY_API_KEY: 'sk_test_other_section_000000' }],
       ['google', { GOOGLE_CLIENT_SECRET: null }],
-      ['whatsapp', { WHATSAPP_APP_SECRET: 'meta-app-secret-0000000000' }],
+      ['openrouter', { OPENROUTER_API_KEY: 'sk-or-v1-test-key-0000000000' }],
+      ['openrouter', { OPENROUTER_API_KEY: 'sk-or-v1-test-key-0000000000', AKILI_OPENROUTER_MODEL_HEAVY: 'pas un modèle' }],
       ['other_model', { AKILI_LOCAL_MODEL_URL: 'pas une adresse', AKILI_LOCAL_MODEL_HEAVY: 'gpt-test' }],
       ['other_model', { AKILI_LOCAL_MODEL_URL: 'https://api.openai.com/v1' }],
       ['platform', { AKILI_SIGNUP_CREDITS: '-3' }],
@@ -242,7 +242,7 @@ describe('service keys from the interface', () => {
 })
 
 describe('a change while work is under way', () => {
-  const AI_ON = { enabled: true, mode: 'external', use_for_extraction: true, use_for_chat: true, whatsapp_drafts: false, monthly_token_limit: null }
+  const AI_ON = { enabled: true, mode: 'external', use_for_extraction: true, use_for_chat: true, monthly_token_limit: null }
   const request = (model: string) => ({ model, system: 'Test.', maxTokens: 16, messages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'Bonjour' }] }] })
 
   it('stops a model call whose provider was removed meanwhile, with a clear error', async () => {

@@ -10,7 +10,7 @@ let deepseek: FakeOpenAi | undefined
 afterEach(async () => { await t?.close(); await claude?.close(); await deepseek?.close(); t = undefined; claude = undefined; deepseek = undefined })
 
 type Org = Awaited<ReturnType<typeof readyOrg>>
-const SETTINGS = { enabled: true, mode: 'external', use_for_extraction: true, use_for_chat: true, whatsapp_drafts: false, monthly_token_limit: null as number | null }
+const SETTINGS = { enabled: true, mode: 'external', use_for_extraction: true, use_for_chat: true, monthly_token_limit: null as number | null }
 
 /** Identifiers of the fictitious organization and clients: none may reach a model provider. */
 const IDENTIFIERS = ['Kibala', 'Tshala', 'Kalembe', 'Lualaba', 'A1234567X', 'A0987654K', 'B2345678M', 'CD/LSH/RCCM/21-B-01234', 'owner@example.cd', 'comptabilite@tshala-logistique.example']

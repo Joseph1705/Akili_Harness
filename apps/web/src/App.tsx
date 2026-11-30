@@ -16,7 +16,8 @@ import { DocumentReview } from './pages/DocumentReview'
 import { InvoiceNew, Invoices } from './pages/Invoices'
 import { Knowledge } from './pages/Knowledge'
 import { Approvals } from './pages/Approvals'
-import { WhatsApp } from './pages/WhatsApp'
+import { Tickets } from './pages/Tickets'
+import { Health } from './pages/Health'
 import { AiActivity } from './pages/AiActivity'
 import { AgentSettings } from './pages/AgentSettings'
 
@@ -24,6 +25,16 @@ export function App() {
   const { me, loading } = useSession()
   if (loading) return <div className="center-page"><span className="spinner" /></div>
   if (!me) return <Routes><Route path="*" element={<Login />} /></Routes>
+  // The platform's operator has a console, never a company (and never sees inside a client's space).
+  if (me.platformAdmin) {
+    return (
+      <Routes>
+        <Route path="/administration" element={<Platform />} />
+        <Route path="/a-propos" element={<About />} />
+        <Route path="*" element={<Navigate to="/administration" replace />} />
+      </Routes>
+    )
+  }
   if (!me.org || !me.org.onboarding_done_at) return <Routes><Route path="*" element={<Onboarding />} /></Routes>
   return (
     <Routes>
@@ -37,14 +48,15 @@ export function App() {
       <Route path="/factures/nouvelle" element={<InvoiceNew />} />
       <Route path="/connaissances" element={<Knowledge />} />
       <Route path="/approbations" element={<Approvals />} />
-      <Route path="/whatsapp" element={<WhatsApp />} />
+      <Route path="/tickets" element={<Tickets />} />
+      <Route path="/sante" element={<Health />} />
+      <Route path="/whatsapp" element={<Navigate to="/tickets" replace />} />
       <Route path="/activite-ia" element={<AiActivity />} />
       <Route path="/agents/:id" element={<AgentSettings />} />
       <Route path="/packs" element={<Packs />} />
       <Route path="/credits" element={<Credits />} />
       <Route path="/parametres" element={<Settings />} />
       <Route path="/a-propos" element={<About />} />
-      {me.platformAdmin && <Route path="/administration" element={<Platform />} />}
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   )

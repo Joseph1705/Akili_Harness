@@ -6,3 +6,7 @@ allowBuilds:
   sharp: true
   # Only an "opencollective" message, not needed.
   tesseract.js: false
+  # Only a Node.js version check (preinstall), not needed: Node >= 24.9 is required anyway.
+  '@whiskeysockets/baileys': false
+  # Only a version-scheme warning (postinstall), not needed.
+  protobufjs: false

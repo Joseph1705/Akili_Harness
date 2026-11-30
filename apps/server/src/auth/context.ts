@@ -44,6 +44,13 @@ export function userOf(request: FastifyRequest): User {
   return request.user
 }
 
+/** The platform's operator (AKILI_PLATFORM_ADMINS): has a console, never a company, never inside a client's space. */
+export function isOperator(request: FastifyRequest): boolean {
+  return Boolean(request.user && request.server.deps.config.platformAdmins.includes(request.user.email))
+}
+
+export const operatorForbidden = () => forbidden("Le compte opérateur de la plateforme n'a pas d'entreprise et n'accède pas aux espaces des clients.")
+
 /** A platform operator (AKILI_PLATFORM_ADMINS). Not a 403: the platform area does not exist for anyone else. */
 export function platformAdminOf(request: FastifyRequest, config: Pick<Config, 'platformAdmins'>): User {
   const user = userOf(request)
@@ -53,6 +60,7 @@ export function platformAdminOf(request: FastifyRequest, config: Pick<Config, 'p
 
 export function orgOf(request: FastifyRequest, allowed: readonly Role[] = CAN.read): OrgContext {
   userOf(request)
+  if (isOperator(request)) throw operatorForbidden()
   if (!request.org) throw new HttpError(409, 'onboarding_required', "Créez d'abord votre espace.")
   if (!allowed.includes(request.org.role)) throw forbidden()
   return request.org

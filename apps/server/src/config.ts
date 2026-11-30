@@ -29,7 +29,7 @@ export interface ServiceConfig {
   /** Credits given to each new organization. */
   signupCredits: number
   /** Which model providers are configured (values never exposed). */
-  models: { deepseek: boolean; anthropic: boolean }
+  models: { deepseek: boolean; anthropic: boolean; openrouter: boolean }
   /** SasPay credentials; undefined: online payment unavailable (never simulated). */
   saspay: { baseUrl: string; apiKey: string; webhookSecret: string | undefined } | undefined
   /** Language models, embeddings and connectors available on this server. */
@@ -76,6 +76,8 @@ export interface AiConfig {
   anthropic: ModelEndpoint | undefined
   /** DeepSeek's OpenAI-compatible API (offer Entrepreneur individuel). */
   deepseek: (ModelEndpoint & { baseUrl: string }) | undefined
+  /** OpenRouter (one key, many providers' models), OpenAI-compatible; always external (consent, pseudonymisation). */
+  openrouter: (ModelEndpoint & { baseUrl: string }) | undefined
   /**
    * A model on our own or the customer's machine (Ollama or any OpenAI-compatible server). `external` is true when
    * its address is outside our network: it then needs the organization's consent and only receives pseudonymised text.
@@ -90,8 +92,6 @@ export interface AiConfig {
 export interface ConnectorConfig {
   /** Google OAuth client (Gmail, Sheets, Drive later). Base URLs are overridable for tests only. */
   google: { clientId: string; clientSecret: string; authUrl: string; tokenUrl: string; gmailBase: string; sheetsBase: string; userinfoUrl: string; revokeUrl: string } | undefined
-  /** Our Meta app for the WhatsApp Business Platform (Cloud API): webhook secret and verify token. */
-  whatsapp: { appSecret: string; verifyToken: string; graphBase: string; graphVersion: string } | undefined
 }
 
 function fail(name: string, why: string): never {
@@ -108,6 +108,9 @@ function url(env: NodeJS.ProcessEnv, name: string, fallback?: string): string | 
 function readAi(env: NodeJS.ProcessEnv): AiConfig {
   const anthropicKey = env.ANTHROPIC_API_KEY?.trim()
   const deepseekKey = env.DEEPSEEK_API_KEY?.trim()
+  const openrouterKey = env.OPENROUTER_API_KEY?.trim()
+  // Model names change often at OpenRouter: the operator names the model, none is assumed.
+  if (openrouterKey && !env.AKILI_OPENROUTER_MODEL_HEAVY?.trim()) fail('AKILI_OPENROUTER_MODEL_HEAVY', 'is required with OPENROUTER_API_KEY (e.g. anthropic/claude-3-haiku)')
   const localUrl = url(env, 'AKILI_LOCAL_MODEL_URL')
   const embeddingsUrl = url(env, 'AKILI_EMBEDDINGS_URL')
   if (localUrl && !env.AKILI_LOCAL_MODEL_HEAVY?.trim()) fail('AKILI_LOCAL_MODEL_HEAVY', 'is required with AKILI_LOCAL_MODEL_URL (the model name served there)')
@@ -121,6 +124,10 @@ function readAi(env: NodeJS.ProcessEnv): AiConfig {
       apiKey: deepseekKey, baseUrl: url(env, 'DEEPSEEK_BASE_URL', 'https://api.deepseek.com')!,
       // Names from the model catalog of the pinned DeepSeek Harness; to verify on DeepSeek's site (rule 12).
       models: { light: env.AKILI_DEEPSEEK_MODEL_LIGHT?.trim() || 'deepseek-flash', heavy: env.AKILI_DEEPSEEK_MODEL_HEAVY?.trim() || 'deepseek-v4-pro' },
+    } : undefined,
+    openrouter: openrouterKey ? {
+      apiKey: openrouterKey, baseUrl: url(env, 'OPENROUTER_BASE_URL', 'https://openrouter.ai/api/v1')!,
+      models: { light: env.AKILI_OPENROUTER_MODEL_LIGHT?.trim() || env.AKILI_OPENROUTER_MODEL_HEAVY!.trim(), heavy: env.AKILI_OPENROUTER_MODEL_HEAVY!.trim() },
     } : undefined,
     local: localUrl ? {
       baseUrl: localUrl, apiKey: env.AKILI_LOCAL_MODEL_KEY?.trim() || undefined,
@@ -159,9 +166,6 @@ function readConnectors(env: NodeJS.ProcessEnv): ConnectorConfig {
   const id = env.GOOGLE_CLIENT_ID?.trim()
   const secret = env.GOOGLE_CLIENT_SECRET?.trim()
   if (Boolean(id) !== Boolean(secret)) fail('GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET', 'set both or none')
-  const appSecret = env.WHATSAPP_APP_SECRET?.trim()
-  const verifyToken = env.WHATSAPP_VERIFY_TOKEN?.trim()
-  if (Boolean(appSecret) !== Boolean(verifyToken)) fail('WHATSAPP_APP_SECRET/WHATSAPP_VERIFY_TOKEN', 'set both or none')
   return {
     google: id && secret ? {
       clientId: id, clientSecret: secret,
@@ -171,11 +175,6 @@ function readConnectors(env: NodeJS.ProcessEnv): ConnectorConfig {
       revokeUrl: url(env, 'GOOGLE_REVOKE_URL', 'https://oauth2.googleapis.com/revoke')!,
       gmailBase: url(env, 'GOOGLE_GMAIL_BASE', 'https://gmail.googleapis.com')!,
       sheetsBase: url(env, 'GOOGLE_SHEETS_BASE', 'https://sheets.googleapis.com')!,
-    } : undefined,
-    whatsapp: appSecret && verifyToken ? {
-      appSecret, verifyToken,
-      graphBase: url(env, 'WHATSAPP_GRAPH_BASE', 'https://graph.facebook.com')!,
-      graphVersion: env.WHATSAPP_GRAPH_VERSION?.trim() || 'v23.0',
     } : undefined,
   }
 }
@@ -240,7 +239,7 @@ export function readServices(env: NodeJS.ProcessEnv, production: boolean): Servi
     brand: env.AKILI_BRAND_NAME?.trim() || 'Akili',
     supportEmail: env.AKILI_SUPPORT_EMAIL?.trim() || undefined,
     signupCredits,
-    models: { deepseek: Boolean(ai.deepseek), anthropic: Boolean(ai.anthropic) },
+    models: { deepseek: Boolean(ai.deepseek), anthropic: Boolean(ai.anthropic), openrouter: Boolean(ai.openrouter) },
     saspay: readSasPay(env, production),
     ai,
     connectors: readConnectors(env),

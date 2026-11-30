@@ -727,6 +727,100 @@ export const MIGRATIONS: Array<{ version: number; name: string; sql: string }> =
   );
   `,
   },
+  {
+    version: 7,
+    name: 'WhatsApp by QR code, Gmail intake, job tickets queue; Meta WhatsApp removed',
+    sql: `
+  -- The Meta Cloud API integration (webhook, conversations, reply drafts) is replaced by a QR-code link that only reads.
+  UPDATE action_approvals SET status = 'expired' WHERE kind = 'whatsapp.send' AND status = 'pending';
+  DROP TABLE whatsapp_messages;
+  DROP TABLE whatsapp_conversations;
+  DROP INDEX connections_whatsapp_phone;
+  UPDATE connections SET status = 'revoked', secrets = NULL, updated_at = now() WHERE provider = 'whatsapp' AND status <> 'revoked';
+  ALTER TABLE ai_settings DROP COLUMN whatsapp_drafts;
+  ALTER TABLE ai_runs DROP CONSTRAINT ai_runs_purpose_check;
+  ALTER TABLE ai_runs ADD CONSTRAINT ai_runs_purpose_check CHECK (purpose IN ('chat', 'extraction', 'embedding', 'eval', 'whatsapp', 'ticket'));
+  ALTER TABLE invoices DROP CONSTRAINT invoices_source_check;
+  ALTER TABLE invoices ADD CONSTRAINT invoices_source_check CHECK (source IN ('report', 'document', 'manual', 'tickets'));
+
+  -- The WhatsApp Web session of an organization (linked by scanning a QR code), encrypted with its key. Never on disk.
+  CREATE TABLE whatsapp_sessions (
+    org_id uuid PRIMARY KEY REFERENCES organizations (id),
+    state bytea,
+    status text NOT NULL DEFAULT 'disconnected' CHECK (status IN ('disconnected', 'pending', 'connected', 'error')),
+    phone text,
+    last_error text,
+    connected_at timestamptz,
+    last_message_at timestamptz,
+    updated_by uuid REFERENCES users (id),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  );
+
+  -- What each organization reads: Gmail filter and the moment reading started (nothing older is read).
+  CREATE TABLE intake_settings (
+    org_id uuid PRIMARY KEY REFERENCES organizations (id),
+    gmail_enabled boolean NOT NULL DEFAULT false,
+    gmail_query text NOT NULL DEFAULT 'in:inbox',
+    gmail_since timestamptz,
+    gmail_checked_at timestamptz,
+    gmail_error text,
+    updated_by uuid REFERENCES users (id),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  );
+
+  -- Messages received (WhatsApp, Gmail): data, never instructions (rule 9). Stored once per message.
+  CREATE TABLE inbound_messages (
+    id uuid PRIMARY KEY,
+    org_id uuid NOT NULL REFERENCES organizations (id),
+    channel text NOT NULL CHECK (channel IN ('whatsapp', 'gmail')),
+    external_id text NOT NULL,
+    sender text,
+    sender_name text,
+    chat text,
+    subject text,
+    body text NOT NULL,
+    received_at timestamptz NOT NULL DEFAULT now(),
+    status text NOT NULL DEFAULT 'received' CHECK (status IN ('received', 'ticket', 'ignored', 'failed')),
+    error text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (org_id, channel, external_id)
+  );
+  CREATE INDEX inbound_messages_org ON inbound_messages (org_id, status, received_at DESC);
+
+  -- One load or service reported in a message. Fields are proposed (model or local reading); status, contract,
+  -- service and duplicates are decided by code. A ticket is invoiced at most once.
+  CREATE TABLE job_tickets (
+    id uuid PRIMARY KEY,
+    org_id uuid NOT NULL REFERENCES organizations (id),
+    message_id uuid REFERENCES inbound_messages (id),
+    channel text NOT NULL CHECK (channel IN ('whatsapp', 'gmail', 'manual')),
+    ticket text,
+    ticket_key text,
+    contract_text text,
+    contract_id uuid REFERENCES contracts (id),
+    rate_code text,
+    job text,
+    truck text,
+    tonnes text CHECK (tonnes IS NULL OR tonnes ~ '^\\d{1,9}(\\.\\d{1,3})?$'),
+    work_date date,
+    kind text CHECK (kind IS NULL OR kind IN ('LOAD', 'SERVICE')),
+    notes text,
+    missing text[] NOT NULL DEFAULT '{}',
+    status text NOT NULL CHECK (status IN ('needs_info', 'ready', 'duplicate', 'rejected', 'invoiced')),
+    reject_reason text,
+    invoice_id uuid REFERENCES invoices (id),
+    extraction_method text,
+    suspicious boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_by uuid REFERENCES users (id),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CHECK ((status = 'invoiced') = (invoice_id IS NOT NULL))
+  );
+  CREATE INDEX job_tickets_org ON job_tickets (org_id, status, created_at DESC);
+  CREATE INDEX job_tickets_key ON job_tickets (org_id, ticket_key);
+  CREATE INDEX job_tickets_invoice ON job_tickets (org_id, invoice_id) WHERE invoice_id IS NOT NULL;
+  `,
+  },
 ]
 
 export async function migrate(db: Db): Promise<void> {

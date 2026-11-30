@@ -8,7 +8,7 @@ import { Icon } from '../icons'
 import { can, useSession } from '../state'
 
 interface Row {
-  id: string; number: string; status: 'draft' | 'validated' | 'rejected'; source: 'report' | 'document' | 'manual'; total_cents: number; currency: string
+  id: string; number: string; status: 'draft' | 'validated' | 'rejected'; source: 'report' | 'document' | 'manual' | 'tickets'; total_cents: number; currency: string
   issue_date: string; due_date: string; client_name: string; reference: string | null; po_number: string | null; payment_status: 'unpaid' | 'partial' | 'paid'
   amount_paid_cents: number; overdue: boolean; attention: number
 }
@@ -16,7 +16,7 @@ interface Summary { currency: string; count: number; total_cents: number; due_ce
 
 export const STATUS_LABEL = { draft: 'À valider', validated: 'Validée', rejected: 'Rejetée' } as const
 export const PAYMENT_LABEL = { unpaid: 'Non payée', partial: 'Partiellement payée', paid: 'Payée' } as const
-export const SOURCE_LABEL = { report: 'Rapport', document: 'Document', manual: 'Saisie' } as const
+export const SOURCE_LABEL = { report: 'Rapport', document: 'Document', manual: 'Saisie', tickets: 'Tickets' } as const
 
 export function Invoices() {
   const { me } = useSession()
@@ -43,7 +43,7 @@ export function Invoices() {
           <input className="input" style={{ minWidth: 240 }} placeholder="Numéro, client, référence…" value={f.q} onChange={e => setF({ ...f, q: e.target.value })} aria-label="Rechercher" />
           <select className="input" value={f.status} onChange={e => setF({ ...f, status: e.target.value })} aria-label="Statut"><option value="">Tous les statuts</option><option value="draft">À valider</option><option value="validated">Validées</option><option value="rejected">Rejetées</option></select>
           <select className="input" value={f.payment} onChange={e => setF({ ...f, payment: e.target.value })} aria-label="Paiement"><option value="">Tous les paiements</option><option value="unpaid">Non payées</option><option value="partial">Partiellement payées</option><option value="paid">Payées</option></select>
-          <select className="input" value={f.source} onChange={e => setF({ ...f, source: e.target.value })} aria-label="Origine"><option value="">Toutes origines</option><option value="report">Rapports</option><option value="document">Documents</option><option value="manual">Saisies</option></select>
+          <select className="input" value={f.source} onChange={e => setF({ ...f, source: e.target.value })} aria-label="Origine"><option value="">Toutes origines</option><option value="report">Rapports</option><option value="document">Documents</option><option value="manual">Saisies</option><option value="tickets">Tickets</option></select>
           <input className="input" type="date" value={f.from} onChange={e => setF({ ...f, from: e.target.value })} aria-label="Du" />
           <input className="input" type="date" value={f.to} onChange={e => setF({ ...f, to: e.target.value })} aria-label="Au" />
           <label className="small row" style={{ gap: 6 }}><input type="checkbox" checked={f.overdue} onChange={e => setF({ ...f, overdue: e.target.checked })} /> En retard</label>

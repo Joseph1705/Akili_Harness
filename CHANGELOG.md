@@ -3,6 +3,32 @@
 Le numéro de version s'affiche dans l'écran « À propos ». Tant que DeepSeek Harness est en préversion et que
 l'intégration DGI n'est pas validée, les versions restent en 0.x et chaque facture porte « Document non fiscal ».
 
+## 0.5.0 — 2026-11-30 · WhatsApp par QR code, Gmail et file des tickets
+
+Conception : `docs/superpowers/specs/2026-11-30-whatsapp-qr-gmail-tickets-design.md` · Décision : ADR 010.
+
+- **WhatsApp relié par QR code** depuis l'application (Paramètres › Connecteurs ou écran Santé) : un administrateur
+  affiche le QR code et le scanne avec le téléphone (Appareils connectés). **Réinitialiser** coupe la liaison, efface la
+  session et affiche un nouveau QR code. Lecture seule : rien n'est jamais envoyé. Session chiffrée en base.
+- **Tickets lus dans les messages** : contrat, job, camion, tonnes, n° de ticket, date, type — par l'IA si
+  l'organisation l'a activée (texte pseudonymisé), sinon par une lecture locale. Contrat, prestation, doublons et
+  statut décidés par l'application (un numéro de contrat ou de bon de commande est reconnu même écrit sans le mot
+  « contrat »). Les messages qui ne ressemblent pas à un ticket sont mis de côté sans IA et
+  effacés après 7 jours.
+- **Gmail** : même lecture pour les e-mails qui correspondent à un filtre (ex. `label:tickets`), toutes les
+  2 minutes, à partir de l'activation.
+- **File des tickets** (menu Tickets) : prêts à facturer regroupés par contrat avec le montant estimé, à compléter,
+  doublons, écartés, facturés, messages non retenus. La personne coche les tickets d'un contrat → **une facture
+  brouillon** (1 crédit), une ligne par prestation, puis validation habituelle. Rejeter ce brouillon remet les tickets
+  dans la file.
+- **OpenRouter** parmi les fournisseurs d'IA (Administration › Clés API et services, avec « Tester »).
+- **Écran Santé** de chaque entreprise : seulement ce qu'elle règle elle-même, WhatsApp (avec QR code) et Gmail.
+- **Console de l'opérateur** (adresses de `AKILI_PLATFORM_ADMINS`) : connexion directe à l'Administration, sans
+  entreprise ; nouvel onglet **Santé de la plateforme** (IA, travaux en arrière-plan, base de données, totaux des
+  liaisons, sans aucun contenu de client). Le compte opérateur ne peut ni créer ni rejoindre une entreprise, et toute
+  route d'entreprise lui est refusée. Conception : `docs/superpowers/specs/2026-11-30-super-admin-console-design.md`.
+- Retiré : l'intégration WhatsApp Business de Meta (webhook, conversations, brouillons de réponse) et ses réglages.
+
 ## 0.4.0 — 2026-11-20 · Clés API et services depuis l'interface
 
 Conception : `docs/superpowers/specs/2026-11-20-platform-settings-design.md` · Décision : ADR 009.

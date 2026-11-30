@@ -25,23 +25,28 @@ export function hostingBadge(label: string | undefined): string {
 }
 
 export function Shell({ crumb, title, actions, children }: { crumb: string; title: string; actions?: ReactNode; children: ReactNode }) {
-  const { me, config } = useSession()
+  const { me, config, refresh } = useSession()
   const navigate = useNavigate()
   const location = useLocation()
   const [sessions, setSessions] = useState<SessionItem[]>([])
   const [pending, setPending] = useState(0)
+  const [tickets, setTickets] = useState(0)
   const [themeLabel, toggleTheme] = useTheme()
 
+  const operator = Boolean(me?.platformAdmin)
   useEffect(() => {
+    // The operator's console has no company: nothing of a company to load.
+    if (operator) return
     let alive = true
     const load = () => {
       api.get<{ sessions: SessionItem[] }>('/api/sessions').then(r => alive && setSessions(r.sessions)).catch(() => undefined)
       api.get<{ invoices: unknown[] }>('/api/invoices?status=draft').then(r => alive && setPending(r.invoices.length)).catch(() => undefined)
+      api.get<{ counts: Record<string, number> }>('/api/tickets?status=ready').then(r => alive && setTickets((r.counts.ready ?? 0) + (r.counts.needs_info ?? 0))).catch(() => undefined)
     }
     load()
     const timer = window.setInterval(load, 8000)
     return () => { alive = false; window.clearInterval(timer) }
-  }, [location.pathname])
+  }, [location.pathname, operator])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -56,9 +61,17 @@ export function Shell({ crumb, title, actions, children }: { crumb: string; titl
     <div className="shell">
       <aside className="sidebar" aria-label="Navigation">
         <Link className="brand" to="/"><BrandMark /><span><BrandName /></span></Link>
-        {can.operate(me?.org?.role) && (
+        {!operator && can.operate(me?.org?.role) && (
           <Link className="btn new-session" to="/sessions/nouvelle"><span className="row" style={{ gap: 8 }}><Icon name="plus" size={16} /> Nouvelle session</span><kbd>Ctrl N</kbd></Link>
         )}
+        {operator ? (
+          <nav className="nav">
+            <div className="eyebrow" style={{ padding: '0 8px 6px' }}>Console de la plateforme</div>
+            <NavLink to="/administration"><Icon name="shield" /> Administration</NavLink>
+            <NavLink to="/a-propos"><Icon name="diamond" /> À propos</NavLink>
+            <button className="nav-button" onClick={() => void api.post('/api/auth/logout').then(() => refresh())}><Icon name="logout" /> Se déconnecter</button>
+          </nav>
+        ) : (<>
         <div>
           <div className="eyebrow" style={{ padding: '0 8px 6px' }}>Sessions</div>
           <div className="side-list">
@@ -72,17 +85,19 @@ export function Shell({ crumb, title, actions, children }: { crumb: string; titl
           </div>
         </div>
         <nav className="nav">
+          <NavLink to="/tickets"><Icon name="chat" /> Tickets <span className={`count${tickets ? ' on' : ''}`}>{tickets}</span></NavLink>
           <NavLink to="/validations"><Icon name="check" /> Validations <span className={`count${pending ? ' on' : ''}`}>{pending}</span></NavLink>
           <NavLink to="/packs"><Icon name="diamond" /> Packs d'agents</NavLink>
           <NavLink to="/" end><Icon name="activity" /> Activité</NavLink>
           <NavLink to="/credits"><Icon name="coin" /> Crédits</NavLink>
+          <NavLink to="/sante"><Icon name="shield" /> Santé</NavLink>
           <NavLink to="/parametres"><Icon name="gear" /> Paramètres</NavLink>
           <NavLink to="/a-propos"><Icon name="diamond" /> À propos</NavLink>
-          {me?.platformAdmin && <NavLink to="/administration"><Icon name="shield" /> Administration</NavLink>}
         </nav>
+        </>)}
         <div className="host-box">
           <b>◆ {me?.app.hostingLabel}</b>
-          {me?.app.models.deepseek || me?.app.models.anthropic
+          {me?.app.models.deepseek || me?.app.models.anthropic || me?.app.models.openrouter
             ? 'Vos fichiers restent sur ce serveur. Un modèle externe n\'est appelé qu\'avec votre consentement.'
             : 'Vos fichiers restent sur ce serveur. Aucun modèle externe n\'est appelé.'}
           <div style={{ marginTop: 8 }}><button className="theme-btn" onClick={toggleTheme}><Icon name="moon" size={14} /> Mode {themeLabel === 'clair' ? 'sombre' : 'clair'}</button></div>
@@ -96,10 +111,17 @@ export function Shell({ crumb, title, actions, children }: { crumb: string; titl
           </div>
           {actions}
           {label && <span className="pill-local"><Icon name="diamond" size={14} /> {label}</span>}
+          {operator ? (
+            <span className="user-chip">
+              <span className="avatar">{initials(me)}</span>
+              <span><span className="n" style={{ display: 'block' }}>{displayName(me)}</span><span className="r">Opérateur de la plateforme</span></span>
+            </span>
+          ) : (
           <Link to="/parametres" className="user-chip" title="Paramètres">
             <span className="avatar">{initials(me)}</span>
             <span><span className="n" style={{ display: 'block' }}>{displayName(me)}</span><span className="r">{me?.org ? ROLE_LABEL[me.org.role] : ''} · {me?.org?.name}</span></span>
           </Link>
+          )}
         </header>
         <main className="content motif">{children}</main>
       </div>

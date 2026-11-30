@@ -9,16 +9,17 @@ import type { Db } from './db.js'
 import { processDocument } from './documents/process.js'
 import { reconcilePayments } from './billing/payments.js'
 import { ingestKnowledge } from './knowledge/store.js'
-import { draftWhatsAppReply } from './connectors/routes.js'
+import { readTicketMessage } from './tickets/read.js'
+import { pollGmail } from './connectors/gmail-intake.js'
 import { purgeExpired } from './maintenance.js'
 
 export type JobOutcome = 'done' | 'waiting_credits'
-export type JobType = 'process_document' | 'ingest_knowledge' | 'whatsapp_draft'
+export type JobType = 'process_document' | 'ingest_knowledge' | 'read_ticket'
 
 const HANDLERS: Record<JobType, (app: FastifyInstance, orgId: string, refId: string) => Promise<JobOutcome>> = {
   process_document: processDocument,
   ingest_knowledge: ingestKnowledge,
-  whatsapp_draft: draftWhatsAppReply,
+  read_ticket: readTicketMessage,
 }
 
 const MAX_ATTEMPTS = 3
@@ -58,12 +59,16 @@ export async function runOneJob(app: FastifyInstance): Promise<boolean> {
 async function markWorkFailed(db: Db, job: { org_id: string; ref_id: string }): Promise<void> {
   await db.run("UPDATE documents SET status = 'failed', error = 'Erreur interne pendant le traitement. Aucun crédit n''a été utilisé. Réessayez ou contactez le support.' WHERE id = ? AND org_id = ? AND status IN ('processing', 'queued')", job.ref_id, job.org_id)
   await db.run("UPDATE knowledge_documents SET status = 'failed', error = 'Erreur interne pendant l''indexation. Réessayez.' WHERE id = ? AND org_id = ? AND status IN ('processing', 'queued')", job.ref_id, job.org_id)
+  await db.run("UPDATE inbound_messages SET status = 'failed', error = 'Erreur interne pendant la lecture du message.' WHERE id = ? AND org_id = ? AND status = 'received'", job.ref_id, job.org_id)
 }
 
 /** Tests: run until nothing is pending. */
 export async function drainJobs(app: FastifyInstance, limit = 200): Promise<void> {
   for (let i = 0; i < limit && await runOneJob(app); i++) { /* keep going */ }
 }
+
+/** Last time the worker loop ran (health screen); 0 when no worker runs in this process. */
+export const workerBeat = { at: 0 }
 
 export async function startWorker(app: FastifyInstance, intervalMs = 500): Promise<{ stop(): void }> {
   // Jobs left "running" by a crash go back to the queue while they have attempts left. One that used them all
@@ -79,11 +84,15 @@ export async function startWorker(app: FastifyInstance, intervalMs = 500): Promi
   let running = false
   let lastReconcile = 0
   let lastPurge = 0
+  let lastGmail = 0
   const timer = setInterval(async () => {
     if (running) return
     running = true
     try {
+      workerBeat.at = Date.now()
       while (await runOneJob(app)) { /* drain */ }
+      // E-mails to read for tickets, every 2 minutes (organizations that switched it on).
+      if (Date.now() - lastGmail > 2 * 60_000) { lastGmail = Date.now(); await pollGmail(app) }
       // Payments whose webhook was lost are verified with the provider every few minutes.
       if (Date.now() - lastReconcile > 3 * 60_000) { lastReconcile = Date.now(); await reconcilePayments(app) }
       // Retention: expired secrets and old AI excerpts, every 6 hours.

@@ -87,7 +87,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/me', async (request) => {
     const user = userOf(request)
-    const orgs = await db.all(`SELECT o.id, o.name, o.plan, m.role FROM memberships m JOIN organizations o ON o.id = m.org_id
+    const operator = config.platformAdmins.includes(user.email)
+    const orgs = operator ? [] : await db.all(`SELECT o.id, o.name, o.plan, m.role FROM memberships m JOIN organizations o ON o.id = m.org_id
       WHERE m.user_id = ? ORDER BY m.created_at`, user.id)
     let org = null
     if (request.org) {

@@ -1,21 +1,16 @@
 /**
- * Connectors (DIRECTIVES §3 D): connect, authorize, manage and disconnect Google and WhatsApp; WhatsApp
- * conversations; human-initiated actions (Gmail search, export of validated invoices to Google Sheets,
- * WhatsApp replies). Webhooks prove themselves by signature.
+ * Connectors (DIRECTIVES §3 D): connect, authorize, manage and disconnect Google; link WhatsApp by QR code (reading
+ * only); read e-mails for tickets; human-initiated actions (Gmail search, export of validated invoices to Sheets).
  */
 import type { FastifyInstance } from 'fastify'
-import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { audit } from '../audit.js'
-import { CAN, orgOf, type OrgContext } from '../auth/context.js'
-import { HttpError, notFound } from '../errors.js'
+import { CAN, orgOf } from '../auth/context.js'
+import { HttpError } from '../errors.js'
 import { formatMoney } from '../invoicing/compute.js'
 import { idempotent } from '../invoicing/store.js'
-import type { JobOutcome } from '../jobs.js'
-import { requestApproval } from '../ai/approvals.js'
-import { runAgent } from '../ai/agent.js'
 import { disconnectGoogle, finishGoogle, gmailSearch, GOOGLE_SERVICES, sheetsAppend, startGoogle, type GoogleService } from './google.js'
-import { connectWhatsApp, receiveWhatsApp, sendWhatsApp, verifyMetaSignature } from './whatsapp.js'
+import { checkGmail, GMAIL_QUERY, intakeSettings } from './gmail-intake.js'
 
 const SERVICE_OF_SCOPE = Object.fromEntries(Object.entries(GOOGLE_SERVICES).flatMap(([k, v]) => v.scopes.map(s => [s, k])))
 
@@ -25,19 +20,13 @@ export async function connectorRoutes(app: FastifyInstance): Promise<void> {
   app.get('/', async (request) => {
     const org = orgOf(request)
     const rows = await db.all<{ provider: string; status: string; account: string | null; scopes: string[]; last_error: string | null; updated_at: string; settings: Record<string, unknown> }>(
-      "SELECT provider, status, account, scopes, last_error, updated_at, settings FROM connections WHERE org_id = ? AND status <> 'revoked'", org.id)
+      "SELECT provider, status, account, scopes, last_error, updated_at, settings FROM connections WHERE org_id = ? AND provider = 'google' AND status <> 'revoked'", org.id)
     const google = rows.find(r => r.provider === 'google')
-    const whatsapp = rows.find(r => r.provider === 'whatsapp')
     return {
       google: {
         available: Boolean(config.connectors.google),
         connection: google ? { status: google.status, account: google.account, services: [...new Set(google.scopes.map(s => SERVICE_OF_SCOPE[s]).filter(Boolean))], last_error: google.last_error, updated_at: google.updated_at } : null,
         services: Object.entries(GOOGLE_SERVICES).map(([id, s]) => ({ id, label: s.label, available: s.available })),
-      },
-      whatsapp: {
-        available: Boolean(config.connectors.whatsapp),
-        webhook: `${config.publicOrigin}/api/webhooks/whatsapp`,
-        connection: whatsapp ? { status: whatsapp.status, account: whatsapp.account, last_error: whatsapp.last_error, updated_at: whatsapp.updated_at } : null,
       },
     }
   })
@@ -94,125 +83,58 @@ export async function connectorRoutes(app: FastifyInstance): Promise<void> {
     })
   })
 
-  app.post('/whatsapp', async (request) => {
+  // ------------------------------------------------------------ WhatsApp linked by QR code (reads only)
+
+  app.get('/whatsapp', async (request) => {
+    const org = orgOf(request)
+    // The QR code links a phone to this organization: shown to administrators only.
+    return { link: await app.whatsapp.view(org.id, (CAN.configure as readonly string[]).includes(org.role)) }
+  })
+
+  app.post('/whatsapp/start', async (request) => {
     const org = orgOf(request, CAN.configure)
-    const body = z.object({ phone_number_id: z.string().trim(), access_token: z.string().trim().min(20).max(1000) }).strict().parse(request.body)
-    const result = await connectWhatsApp(app, org.id, request.user!.id, { phoneNumberId: body.phone_number_id, accessToken: body.access_token })
-    await audit(db, { orgId: org.id, userId: request.user!.id }, 'connector.whatsapp_connected', 'connector', 'whatsapp', { account: result.display })
-    return { ok: true, account: result.display }
+    await app.whatsapp.start(org.id, request.user!.id)
+    await audit(db, { orgId: org.id, userId: request.user!.id }, 'connector.whatsapp_started', 'connector', 'whatsapp')
+    return { link: await app.whatsapp.view(org.id, true) }
+  })
+
+  app.post('/whatsapp/reset', async (request) => {
+    const org = orgOf(request, CAN.configure)
+    await app.whatsapp.reset(org.id, request.user!.id)
+    await audit(db, { orgId: org.id, userId: request.user!.id }, 'connector.whatsapp_reset', 'connector', 'whatsapp')
+    return { link: await app.whatsapp.view(org.id, true) }
   })
 
   app.delete('/whatsapp', async (request) => {
     const org = orgOf(request, CAN.configure)
-    const changed = await db.run("UPDATE connections SET status = 'revoked', secrets = NULL, updated_at = now() WHERE org_id = ? AND provider = 'whatsapp' AND status <> 'revoked'", org.id)
-    if (changed === 0) throw notFound('Connexion')
+    await app.whatsapp.disconnect(org.id, request.user!.id)
     await audit(db, { orgId: org.id, userId: request.user!.id }, 'connector.whatsapp_disconnected', 'connector', 'whatsapp')
-    return { ok: true }
+    return { link: await app.whatsapp.view(org.id, true) }
   })
-}
 
-export async function whatsappRoutes(app: FastifyInstance): Promise<void> {
-  const { db } = app.deps
-  const Id = z.object({ id: z.string().uuid() })
+  // ------------------------------------------------------------ Gmail read for tickets
 
-  app.get('/conversations', async (request) => {
+  app.get('/gmail/intake', async (request) => {
     const org = orgOf(request)
-    return {
-      conversations: await db.all(`SELECT c.id, c.contact_wa_id, c.contact_name, c.last_inbound_at, c.last_message_at, c.status,
-        (SELECT body FROM whatsapp_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) AS last_body,
-        (SELECT count(*) FROM whatsapp_messages m WHERE m.conversation_id = c.id AND m.status = 'draft') AS drafts
-        FROM whatsapp_conversations c WHERE c.org_id = ? ORDER BY c.last_message_at DESC LIMIT 100`, org.id),
-    }
+    return { intake: await intakeSettings(app, org.id) }
   })
 
-  app.get('/conversations/:id', async (request) => {
-    const org = orgOf(request)
-    const { id } = Id.parse(request.params)
-    const conversation = await db.get('SELECT id, contact_wa_id, contact_name, last_inbound_at, status FROM whatsapp_conversations WHERE id = ? AND org_id = ?', id, org.id)
-    if (!conversation) throw notFound('Conversation')
-    return {
-      conversation,
-      messages: await db.all('SELECT id, direction, body, status, author, approval_id, error, created_at FROM whatsapp_messages WHERE conversation_id = ? AND org_id = ? ORDER BY created_at LIMIT 500', id, org.id),
-    }
+  app.put('/gmail/intake', async (request) => {
+    const org = orgOf(request, CAN.configure)
+    const body = z.object({ enabled: z.boolean(), query: z.string().trim().regex(GMAIL_QUERY, 'Filtre Gmail invalide (200 caractères au plus, sur une ligne).') }).strict().parse(request.body)
+    // Reading starts now when it is switched on: the older mailbox is never read.
+    await db.run(`INSERT INTO intake_settings (org_id, gmail_enabled, gmail_query, gmail_since, updated_by, updated_at) VALUES (?, ?, ?, CASE WHEN ? THEN now() END, ?, now())
+      ON CONFLICT (org_id) DO UPDATE SET gmail_query = excluded.gmail_query, gmail_error = NULL, updated_by = excluded.updated_by, updated_at = now(),
+        gmail_since = CASE WHEN excluded.gmail_enabled AND NOT intake_settings.gmail_enabled THEN now() WHEN excluded.gmail_enabled THEN intake_settings.gmail_since END,
+        gmail_enabled = excluded.gmail_enabled`, org.id, body.enabled, body.query, body.enabled, request.user!.id)
+    await audit(db, { orgId: org.id, userId: request.user!.id }, 'connector.gmail_intake', 'connector', 'google', body)
+    return { intake: await intakeSettings(app, org.id) }
   })
 
-  /** A person writes and sends a reply. */
-  app.post('/conversations/:id/messages', async (request) => {
+  /** Read the new e-mails now instead of waiting for the next round. */
+  app.post('/gmail/intake/check', async (request) => {
     const org = orgOf(request, CAN.operate)
-    const { id } = Id.parse(request.params)
-    const { text } = z.object({ text: z.string().trim().min(1).max(4096) }).strict().parse(request.body)
-    return idempotent(db, org.id, request, async () => {
-      const sent = await sendWhatsApp(app, org.id, id, text, request.user!.email)
-      await audit(db, { orgId: org.id, userId: request.user!.id }, 'whatsapp.sent', 'whatsapp', id)
-      return { ok: true, id: sent.id }
-    })
+    const added = await checkGmail(app, org.id)
+    return { added, intake: await intakeSettings(app, org.id) }
   })
-}
-
-/** WhatsApp webhook: Meta's verification handshake, then signed deliveries. */
-export async function whatsappWebhookRoutes(app: FastifyInstance): Promise<void> {
-  const { config, db } = app.deps
-  app.addContentTypeParser('application/json', { parseAs: 'buffer', bodyLimit: 512 * 1024 }, (_req, body, done) => done(null, body))
-
-  app.get('/whatsapp', async (request, reply) => {
-    const q = request.query as Record<string, string | undefined>
-    const wa = config.connectors.whatsapp
-    if (!wa) return reply.status(503).send({ error: 'webhook_not_configured' })
-    if (q['hub.mode'] === 'subscribe' && q['hub.verify_token'] === wa.verifyToken && typeof q['hub.challenge'] === 'string') {
-      return reply.type('text/plain').send(q['hub.challenge'].slice(0, 200))
-    }
-    return reply.status(403).send({ error: 'invalid_verify_token' })
-  })
-
-  app.post('/whatsapp', async (request, reply) => {
-    const wa = config.connectors.whatsapp
-    if (!wa) return reply.status(503).send({ error: 'webhook_not_configured' })
-    const raw = Buffer.isBuffer(request.body) ? request.body : Buffer.from('')
-    if (!verifyMetaSignature(raw, request.headers['x-hub-signature-256'] as string | undefined, wa.appSecret)) return reply.status(403).send({ error: 'invalid_signature' })
-    let payload: unknown
-    try { payload = JSON.parse(raw.toString('utf8')) } catch { return reply.status(400).send({ error: 'invalid_json' }) }
-    const inbound = await receiveWhatsApp(app, payload)
-    // Drafting a reply with the agent happens in the background (Meta expects a fast answer).
-    for (const m of inbound) {
-      const settings = await db.get<{ enabled: boolean; whatsapp_drafts: boolean }>('SELECT enabled, whatsapp_drafts FROM ai_settings WHERE org_id = ?', m.orgId)
-      if (settings?.enabled && settings.whatsapp_drafts) {
-        const { enqueue } = await import('../jobs.js')
-        await enqueue(db, m.orgId, 'whatsapp_draft', m.messageId)
-      }
-    }
-    return { ok: true }
-  })
-}
-
-/** Background job: the agent drafts a reply to an inbound WhatsApp message; a person approves it before it leaves. */
-export async function draftWhatsAppReply(app: FastifyInstance, orgId: string, messageId: string): Promise<JobOutcome> {
-  const { db } = app.deps
-  const msg = await db.get<{ conversation_id: string; body: string; contact_name: string | null; contact_wa_id: string }>(
-    `SELECT m.conversation_id, m.body, c.contact_name, c.contact_wa_id FROM whatsapp_messages m JOIN whatsapp_conversations c ON c.id = m.conversation_id AND c.org_id = m.org_id
-     WHERE m.id = ? AND m.org_id = ? AND m.direction = 'in'`, messageId, orgId)
-  if (!msg) return 'done'
-  // One draft awaiting a person per conversation: a sender who writes many times in a row costs one model run,
-  // and the person who answers sees all the messages anyway.
-  const waiting = await db.get(`SELECT 1 FROM whatsapp_messages m JOIN action_approvals a ON a.id = m.approval_id AND a.org_id = m.org_id
-    WHERE m.conversation_id = ? AND m.org_id = ? AND m.direction = 'out' AND m.status = 'draft' AND a.status = 'pending' AND a.expires_at > now()`,
-  msg.conversation_id, orgId)
-  if (waiting) return 'done'
-  const orgRow = await db.get<{ id: string; name: string; plan: 'solo' | 'entreprise' }>('SELECT id, name, plan FROM organizations WHERE id = ?', orgId)
-  if (!orgRow) return 'done'
-  // Least privilege: no person started this run, so the agent gets read-only tools.
-  const org: OrgContext = { ...orgRow, role: 'reader' }
-  const reply = await runAgent(app, {
-    org, user: null, sessionId: null, agentId: null, purpose: 'whatsapp',
-    text: `<message_whatsapp de="${(msg.contact_name ?? 'client').replace(/"/g, "'")}">\n${msg.body}\n</message_whatsapp>\n\nRédige une réponse courte et polie à ce message, à partir des informations disponibles. Si l'information manque, propose de transmettre la demande à un collaborateur. Réponds uniquement par le texte du message.`,
-  })
-  if (reply.blocked || !reply.text.trim()) return 'done'
-  const draftId = randomUUID()
-  await db.run(`INSERT INTO whatsapp_messages (id, org_id, conversation_id, direction, body, status, author) VALUES (?, ?, ?, 'out', ?, 'draft', 'agent')`,
-    draftId, orgId, msg.conversation_id, reply.text.slice(0, 4096))
-  const { id } = await requestApproval(db, {
-    orgId, kind: 'whatsapp.send', summary: `Réponse WhatsApp à ${msg.contact_name ?? msg.contact_wa_id}`, permission: 'operate', requestedBy: null,
-    payload: { conversationId: msg.conversation_id, text: reply.text.slice(0, 4096), draftMessageId: draftId }, runId: reply.runId ?? null,
-  })
-  await db.run('UPDATE whatsapp_messages SET approval_id = ? WHERE id = ?', id, draftId)
-  return 'done'
 }
