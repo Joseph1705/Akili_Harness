@@ -21,9 +21,10 @@ import { mcpRoutes } from './mcp/routes.js'
 import { connectorRoutes } from './connectors/routes.js'
 import { ticketRoutes } from './tickets/routes.js'
 import { healthRoutes, platformHealthRoutes } from './health.js'
+import { accountingRoutes } from './accounting/routes.js'
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
-export const APP_VERSION = '0.5.0'
+export const APP_VERSION = '0.6.0'
 
 export async function registerRoutes(app: FastifyInstance): Promise<void> {
   const { db, config } = app.deps
@@ -86,4 +87,5 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   await app.register(connectorRoutes, { prefix: '/connectors' })
   await app.register(ticketRoutes, { prefix: '/tickets' })
   await app.register(healthRoutes, { prefix: '/health' })
+  await app.register(accountingRoutes, { prefix: '/accounting' })
 }

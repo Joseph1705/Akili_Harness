@@ -3,7 +3,10 @@
  * Every business table carries org_id; every query filters on it (directive 4.3).
  * Never edit a released migration: add a new one.
  */
+import { CHART_SOURCE, REFERENCE_CHART } from './accounting/chart.js'
 import type { Db } from './db.js'
+
+const q = (s: string) => `'${s.replace(/'/g, "''")}'`
 
 export const MIGRATIONS: Array<{ version: number; name: string; sql: string }> = [
   {
@@ -819,6 +822,187 @@ export const MIGRATIONS: Array<{ version: number; name: string; sql: string }> =
   CREATE INDEX job_tickets_org ON job_tickets (org_id, status, created_at DESC);
   CREATE INDEX job_tickets_key ON job_tickets (org_id, ticket_key);
   CREATE INDEX job_tickets_invoice ON job_tickets (org_id, invoice_id) WHERE invoice_id IS NOT NULL;
+  `,
+  },
+  {
+    version: 8,
+    name: 'accounting agent: OHADA chart, DRC tax rules, dossiers, batches, entries',
+    sql: `
+  ALTER TABLE ai_runs DROP CONSTRAINT ai_runs_purpose_check;
+  ALTER TABLE ai_runs ADD CONSTRAINT ai_runs_purpose_check CHECK (purpose IN ('chat', 'extraction', 'embedding', 'eval', 'whatsapp', 'ticket', 'accounting'));
+
+  -- Chart of accounts: the OHADA reference (org_id NULL, read-only) and each firm's own sub-accounts.
+  CREATE TABLE acc_accounts (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id uuid REFERENCES organizations (id),
+    number text NOT NULL CHECK (number ~ '^[0-9]{1,12}$'),
+    label text NOT NULL CHECK (length(label) BETWEEN 1 AND 200),
+    source text,
+    verified boolean NOT NULL DEFAULT false,
+    active boolean NOT NULL DEFAULT true,
+    created_by uuid REFERENCES users (id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE UNIQUE INDEX acc_accounts_reference ON acc_accounts (number) WHERE org_id IS NULL;
+  CREATE UNIQUE INDEX acc_accounts_firm ON acc_accounts (org_id, number) WHERE org_id IS NOT NULL;
+  CREATE FUNCTION acc_reference_locked() RETURNS trigger LANGUAGE plpgsql AS $$
+  BEGIN
+    IF OLD.org_id IS NULL THEN RAISE EXCEPTION 'reference chart is read-only'; END IF;
+    RETURN COALESCE(NEW, OLD);
+  END $$;
+  CREATE TRIGGER acc_accounts_reference_locked BEFORE UPDATE OR DELETE ON acc_accounts FOR EACH ROW EXECUTE FUNCTION acc_reference_locked();
+
+  CREATE TABLE acc_account_history (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    org_id uuid NOT NULL REFERENCES organizations (id),
+    number text NOT NULL,
+    action text NOT NULL CHECK (action IN ('created', 'renamed', 'deactivated', 'reactivated')),
+    before jsonb,
+    after jsonb,
+    user_id uuid REFERENCES users (id),
+    created_at timestamptz NOT NULL DEFAULT now()
+  );
+
+  -- Tax rules by date of entry into force. A rule not checked against its official source stays verified = false.
+  CREATE TABLE acc_tax_rules (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id uuid REFERENCES organizations (id),
+    code text NOT NULL,
+    label text NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('rate', 'regime', 'threshold')),
+    rate_bp integer CHECK (rate_bp IS NULL OR rate_bp BETWEEN 0 AND 10000),
+    valid_from date NOT NULL,
+    valid_to date,
+    source text NOT NULL,
+    verified boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CHECK (valid_to IS NULL OR valid_to >= valid_from)
+  );
+
+  -- A client company of the firm, its batches of documents, and the entries proposed from them.
+  CREATE TABLE acc_dossiers (
+    id uuid PRIMARY KEY,
+    org_id uuid NOT NULL REFERENCES organizations (id),
+    name text NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
+    nif text,
+    rccm text,
+    currency text NOT NULL DEFAULT 'CDF' CHECK (currency ~ '^[A-Z]{3}$'),
+    inventory_method text CHECK (inventory_method IS NULL OR inventory_method IN ('intermittent', 'permanent')),
+    created_by uuid REFERENCES users (id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE UNIQUE INDEX acc_dossiers_name ON acc_dossiers (org_id, lower(name));
+
+  CREATE TABLE acc_batches (
+    id uuid PRIMARY KEY,
+    org_id uuid NOT NULL REFERENCES organizations (id),
+    dossier_id uuid NOT NULL REFERENCES acc_dossiers (id),
+    session_id uuid REFERENCES chat_sessions (id),
+    input_hash text NOT NULL,
+    input text NOT NULL,
+    period text,
+    classification text NOT NULL CHECK (classification IN ('model', 'rules')),
+    model text,
+    status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'superseded')),
+    summary jsonb NOT NULL,
+    created_by uuid REFERENCES users (id),
+    created_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE INDEX acc_batches_dossier ON acc_batches (org_id, dossier_id, created_at DESC);
+
+  CREATE TABLE acc_entries (
+    id uuid PRIMARY KEY,
+    org_id uuid NOT NULL REFERENCES organizations (id),
+    dossier_id uuid NOT NULL REFERENCES acc_dossiers (id),
+    batch_id uuid REFERENCES acc_batches (id),
+    op_ref text,
+    entry_date date,
+    journal text NOT NULL CHECK (journal IN ('AN', 'CA', 'AC', 'VE', 'BQ', 'OD')),
+    piece text,
+    label text NOT NULL,
+    status text NOT NULL CHECK (status IN ('proposed', 'pending', 'validated', 'rejected', 'reversed')),
+    confidence integer CHECK (confidence IS NULL OR confidence BETWEEN 0 AND 100),
+    notes jsonb NOT NULL DEFAULT '[]',
+    reversal_of uuid REFERENCES acc_entries (id),
+    decided_by uuid REFERENCES users (id),
+    decided_at timestamptz,
+    reject_reason text,
+    created_by uuid REFERENCES users (id),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE INDEX acc_entries_dossier ON acc_entries (org_id, dossier_id, status, entry_date);
+  CREATE INDEX acc_entries_batch ON acc_entries (org_id, batch_id);
+
+  CREATE TABLE acc_entry_lines (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    org_id uuid NOT NULL REFERENCES organizations (id),
+    entry_id uuid NOT NULL REFERENCES acc_entries (id),
+    line_no integer NOT NULL,
+    account text NOT NULL CHECK (account ~ '^[0-9]{1,12}$'),
+    label text NOT NULL DEFAULT '',
+    debit_cents bigint NOT NULL DEFAULT 0 CHECK (debit_cents >= 0),
+    credit_cents bigint NOT NULL DEFAULT 0 CHECK (credit_cents >= 0),
+    currency text,
+    foreign_cents bigint,
+    rate_micro bigint,
+    CHECK (debit_cents = 0 OR credit_cents = 0),
+    UNIQUE (entry_id, line_no)
+  );
+
+  -- No silent change to a validated entry (compta.md §5): its lines are frozen, it can only be reversed.
+  CREATE FUNCTION acc_lines_frozen() RETURNS trigger LANGUAGE plpgsql AS $$
+  DECLARE s text;
+  BEGIN
+    SELECT status INTO s FROM acc_entries WHERE id = COALESCE(NEW.entry_id, OLD.entry_id);
+    IF s IN ('validated', 'reversed') THEN RAISE EXCEPTION 'validated entry lines are read-only'; END IF;
+    RETURN COALESCE(NEW, OLD);
+  END $$;
+  CREATE TRIGGER acc_entry_lines_frozen BEFORE INSERT OR UPDATE OR DELETE ON acc_entry_lines FOR EACH ROW EXECUTE FUNCTION acc_lines_frozen();
+
+  CREATE FUNCTION acc_entry_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+  DECLARE d bigint; c bigint; n integer;
+  BEGIN
+    IF TG_OP = 'DELETE' THEN
+      IF OLD.status IN ('validated', 'reversed') THEN RAISE EXCEPTION 'validated entries cannot be deleted'; END IF;
+      RETURN OLD;
+    END IF;
+    IF OLD.status IN ('validated', 'reversed') THEN
+      IF NOT (OLD.status = 'validated' AND NEW.status = 'reversed')
+         OR NEW.entry_date IS DISTINCT FROM OLD.entry_date OR NEW.journal <> OLD.journal OR NEW.piece IS DISTINCT FROM OLD.piece
+         OR NEW.label <> OLD.label OR NEW.dossier_id <> OLD.dossier_id THEN
+        RAISE EXCEPTION 'validated entries are read-only (reverse them instead)';
+      END IF;
+    END IF;
+    IF NEW.status = 'validated' AND OLD.status <> 'validated' THEN
+      SELECT COALESCE(SUM(debit_cents), 0), COALESCE(SUM(credit_cents), 0), count(*) INTO d, c, n FROM acc_entry_lines WHERE entry_id = NEW.id;
+      IF n < 2 OR d <> c OR d = 0 THEN RAISE EXCEPTION 'unbalanced entry cannot be validated'; END IF;
+      IF NEW.entry_date IS NULL THEN RAISE EXCEPTION 'entry without date cannot be validated'; END IF;
+    END IF;
+    RETURN NEW;
+  END $$;
+  CREATE TRIGGER acc_entries_guard BEFORE UPDATE OR DELETE ON acc_entries FOR EACH ROW EXECUTE FUNCTION acc_entry_guard();
+
+  -- What experts corrected, to suggest it next time. Never changes the reference chart or a tax rule.
+  CREATE TABLE acc_learned_rules (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id uuid NOT NULL REFERENCES organizations (id),
+    counterparty text NOT NULL,
+    role text NOT NULL CHECK (role IN ('charge', 'produit', 'immobilisation')),
+    account text NOT NULL CHECK (account ~ '^[0-9]{1,12}$'),
+    from_entry uuid REFERENCES acc_entries (id),
+    created_by uuid REFERENCES users (id),
+    created_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE UNIQUE INDEX acc_learned_rules_key ON acc_learned_rules (org_id, lower(counterparty), role);
+
+  INSERT INTO acc_tax_rules (org_id, code, label, kind, rate_bp, valid_from, source, verified) VALUES
+    (NULL, 'TVA_TAUX_NORMAL', 'TVA — taux normal (RDC)', 'rate', 1600, '2012-01-01',
+     'Ordonnance-loi n° 10/001 du 20 août 2010 portant institution de la TVA en RDC, en application au 1er janvier 2012. Taux et modifications ultérieures (lois de finances) à vérifier sur le texte officiel.', false);
+  INSERT INTO acc_accounts (org_id, number, label, source, verified) VALUES
+  ${REFERENCE_CHART.map(a => `(NULL, ${q(a.number)}, ${q(a.label)}, ${q(CHART_SOURCE)}, false)`).join(',\n  ')};
   `,
   },
 ]

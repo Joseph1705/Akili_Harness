@@ -1,4 +1,4 @@
-# Architecture technique (version 0.4.0)
+# Architecture technique (version 0.6.0)
 
 Pour qui : les développeurs et l'équipe technique. Les règles absolues sont dans [`CLAUDE.md`](../CLAUDE.md),
 les décisions dans [`docs/decisions/`](decisions/), la mission dans [`DIRECTIVES.md`](../DIRECTIVES.md).
@@ -43,6 +43,7 @@ Navigateur ──HTTPS──▶ Caddy ──▶ app (Fastify : API /api + interf
 | `mcp/` | serveurs MCP distants : découverte, validation, appels |
 | `connectors/` | Google (Gmail, Sheets), lecture des e-mails (`gmail-intake.ts`), WhatsApp par QR code (`whatsapp-link.ts`, pilote `whatsapp-baileys.ts`) |
 | `tickets/` | Lecture des tickets (`parse.ts`, `read.ts`), décisions du code (`evaluate.ts`), file et facture (`routes.ts`) |
+| `accounting/` | Agent comptable OHADA (ADR 011) : lecture du dossier, classement (règles + modèle de décision OpenRouter), partie double, livres, états, validation, exports — détail dans [`accounting/ACCOUNTING_MODULE.md`](accounting/ACCOUNTING_MODULE.md) |
 | `health.ts` | Écran Santé |
 | `security/` | chiffrement, secrets, protection SSRF, antivirus, garde-fous contre l'injection de prompt |
 | `jobs.ts`, `maintenance.ts`, `audit.ts` | file de tâches (`SKIP LOCKED`), rétention, journal d'audit |

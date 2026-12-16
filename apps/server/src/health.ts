@@ -69,7 +69,9 @@ export async function platformHealthRoutes(app: FastifyInstance): Promise<void> 
           (array_agg(error ORDER BY created_at DESC) FILTER (WHERE status = 'error'))[1] AS last_error
         FROM ai_runs WHERE provider IS NOT NULL AND created_at > now() - interval '24 hours' GROUP BY provider`)
       const providers = (['anthropic', 'deepseek', 'openrouter', 'local'] as const).map(id => {
-        const c = configured[id]
+        const decider = id === 'openrouter' && !configured.openrouter ? app.deps.config.ai.decider : undefined
+        // OpenRouter with only a decision model (accounting agent) is configured too.
+        const c = configured[id] ?? (decider ? { models: { light: decider.model, heavy: decider.model }, provider: { external: true } } : undefined)
         const r = runs.find(x => x.provider === id)
         const level = (!c ? 'off' : r && r.errors > 0 && r.ok === 0 ? 'error' : r && r.errors > 0 ? 'warning' : 'ok') as Level
         return {

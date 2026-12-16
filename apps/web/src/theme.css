@@ -407,3 +407,35 @@ textarea.input { height: auto; padding: 10px 12px; }
   .invoice-line.head > :nth-child(3), .invoice-line.head > :nth-child(5) { display: none; }
   .filters .input { width: 100%; }
 }
+
+/* Accounting agent: multi-line composer, report and tables (figures computed by the server). */
+.prompt { align-items: flex-end; }
+.prompt-input { flex: 1; min-width: 0; border: 0; background: none; color: #16211B; font: inherit; font-family: var(--mono); font-size: 14px; resize: none; outline: none; padding: 6px 0; max-height: 220px; overflow-y: auto; line-height: 1.45; }
+.acc-report { border: 1px solid var(--line); background: var(--surface); padding: 14px 16px; margin: 8px 0 0 22px; font-family: var(--sans); font-size: 13.5px; }
+.acc-report-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.acc-tabs { overflow-x: auto; flex-wrap: nowrap; margin-bottom: 12px; }
+.acc-tabs button { white-space: nowrap; padding: 8px 10px; font-size: 13px; }
+.acc-table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-family: var(--sans); background: var(--surface); border: 1px solid var(--line); }
+.acc-table th { text-align: left; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 7px 8px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+.acc-table th.right, .acc-table td.right { text-align: right; }
+.acc-table th.center { text-align: center; }
+.acc-table td { padding: 5px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+.acc-table td.mono { white-space: nowrap; font-size: 12px; }
+.acc-entry + .acc-entry .acc-entry-head td { border-top: 2px solid var(--line-strong); }
+.acc-entry-head td { background: var(--surface-2); }
+.acc-sub td, .acc-total td { font-weight: 600; background: var(--surface-2); }
+.acc-total td { border-top: 2px solid var(--line-strong); }
+.acc-indent { padding-left: 18px; display: inline-block; }
+.acc-flag { display: inline-block; font-size: 12px; font-weight: 600; padding: 4px 8px; margin-bottom: 8px; border: 1.5px solid; }
+.acc-flag.ok { color: var(--green-ink); border-color: var(--green-ink); }
+.acc-flag.bad { color: var(--reject); border-color: var(--reject); }
+.acc-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.acc-kpi { border: 1px solid var(--line); background: var(--surface); padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; }
+.acc-kpi b { font-size: 15px; }
+.acc-grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.acc-edit-line { display: grid; grid-template-columns: 110px minmax(160px, 1fr) 140px 140px 36px; gap: 6px; }
+@media (max-width: 900px) {
+  .acc-grid2 { grid-template-columns: 1fr; }
+  .acc-report { margin-left: 0; padding: 10px; }
+  .acc-edit-line { grid-template-columns: 90px 1fr; }
+}

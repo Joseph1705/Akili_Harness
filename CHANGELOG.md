@@ -3,6 +3,31 @@
 Le numéro de version s'affiche dans l'écran « À propos ». Tant que DeepSeek Harness est en préversion et que
 l'intégration DGI n'est pas validée, les versions restent en 0.x et chaque facture porte « Document non fiscal ».
 
+## 0.6.0 — 2026-12-16 · Agent comptable OHADA (RDC)
+
+Conception : `docs/superpowers/specs/2026-12-16-comptabilite-ohada-design.md` · Décision : ADR 011 ·
+Documentation : `docs/accounting/` · Guide : `docs/guides/comptabilite-cabinet.md`.
+
+- **Nouveau pack « Comptabilité OHADA »** : un agent comptable spécialisé, appelable depuis le chat. On y colle un
+  dossier comptable (balance d'ouverture, taux de change, opérations du mois) ou une seule opération ; il propose les
+  écritures SYSCOHADA en partie double et produit journaux, grand livre, balance, TVA, stocks, immobilisations, paie,
+  bilan, compte de résultat, tableau des flux, contrôle interne et rapport de gestion, rendus en tableaux dans le chat.
+- **Le modèle classe, le code calcule** : lecture des montants, taux et pourcentages par le code ; classement de chaque
+  opération par des règles et par un **modèle de décision OpenRouter** (`/decisions`, ex.
+  `perplexity/pplx-decider-v1.3:free`), seulement avec IA activée et consentement ; divergences signalées ; repli
+  automatique sur les règles (quota du modèle gratuit, IA désactivée), toujours annoncé. Montants en centimes entiers,
+  conversions et arrondis par le code, partie double vérifiée, score de confiance par opération.
+- **Écran Comptabilité** : dossiers, tableau de bord (vue financière, production, contrôle), écritures proposées à
+  valider, corriger, rejeter ou contrepasser, livres provisoires ou validés, exports Excel et CSV.
+- **Gouvernance** : écriture validée figée par la base (déclencheurs), contrepassation seulement ; validation réservée
+  au comptable externe (expert-comptable), au propriétaire et à l'administrateur ; corrections mémorisées par
+  fournisseur ou client sans jamais modifier le plan de référence ni une règle fiscale ; journal d'audit.
+- **Référentiel en base** : plan comptable OHADA de référence et sous-comptes du cabinet (avec historique), règles
+  fiscales datées (TVA 16 % marquée « à vérifier » tant que la source n'est pas confirmée).
+- Chat : zone de saisie multiligne (Maj+Entrée), messages jusqu'à 60 000 caractères, longs messages repliés.
+- Réglages : `AKILI_OPENROUTER_DECIDER_MODEL` et `AKILI_OPENROUTER_DECIDER_FALLBACK` ; une clé OpenRouter avec un
+  seul modèle de décision suffit. « Tester » et l'écran Santé en tiennent compte.
+
 ## 0.5.0 — 2026-11-30 · WhatsApp par QR code, Gmail et file des tickets
 
 Conception : `docs/superpowers/specs/2026-11-30-whatsapp-qr-gmail-tickets-design.md` · Décision : ADR 010.

@@ -49,6 +49,7 @@ export function NewSession() {
   }
 
   const model = me?.org?.plan === 'solo' ? 'DeepSeek' : 'Claude Opus 5.5'
+  const accounting = agents?.find(a => a.id === agentId)?.pack_id === 'comptabilite-ohada'
   return (
     <Shell crumb="Session" title="Nouvelle session">
       <div className="welcome" style={{ minHeight: 'auto', paddingTop: 48 }}>
@@ -64,11 +65,11 @@ export function NewSession() {
           </div>
           <div className="spread" style={{ marginTop: 8, alignItems: 'flex-end' }}>
             <div className="chips grow" style={{ justifyContent: 'flex-start' }}>
-              <span className="chip on">pack : Facturation</span>
+              <span className="chip on">pack : {accounting ? 'Comptabilité OHADA' : 'Facturation'}</span>
               {agents && agents.length > 1 ? (
                 <select className="chip" value={agentId} onChange={e => setAgentId(e.target.value)} aria-label="Agent">{agents.map(a => <option key={a.id} value={a.id}>agent : {a.name}</option>)}</select>
               ) : agents?.[0] && <span className="chip">agent : {agents[0].name}</span>}
-              <span className="chip">calculs : code · assistant : {model}</span>
+              <span className="chip">{accounting ? 'calculs : code · classement : modèle de décision + règles' : `calculs : code · assistant : ${model}`}</span>
             </div>
             <button className="btn primary small" disabled={busy || (!files.length && !text.trim()) || (files.length > 0 && !agentId)} onClick={launch}>{busy ? <span className="spinner" /> : 'Lancer ↵'}</button>
           </div>

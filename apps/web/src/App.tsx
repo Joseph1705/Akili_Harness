@@ -20,6 +20,7 @@ import { Tickets } from './pages/Tickets'
 import { Health } from './pages/Health'
 import { AiActivity } from './pages/AiActivity'
 import { AgentSettings } from './pages/AgentSettings'
+import { Accounting } from './pages/Accounting'
 
 export function App() {
   const { me, loading } = useSession()
@@ -42,6 +43,7 @@ export function App() {
       <Route path="/sessions/nouvelle" element={<NewSession />} />
       <Route path="/sessions/:id" element={<SessionPage />} />
       <Route path="/validations" element={<Validations />} />
+      <Route path="/comptabilite" element={<Accounting />} />
       <Route path="/validations/:id" element={<InvoiceReview />} />
       <Route path="/documents/:id" element={<DocumentReview />} />
       <Route path="/factures" element={<Invoices />} />

@@ -51,6 +51,28 @@ export async function probeModels(app: FastifyInstance, id: ProviderId): Promise
   return { ok: true, message: `Le fournisseur répond : ${answered.join(', ')}.` }
 }
 
+/** One decision on a made-up sentence, with no customer data: proves the key and the decision model's name. */
+export async function probeDecider(config: Config): Promise<ProbeResult> {
+  const cfg = config.ai.decider
+  if (!cfg) throw notSet()
+  const started = Date.now()
+  let res: Response
+  try {
+    res = await fetch(`${cfg.baseUrl}/decisions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ model: cfg.model, state: ['Test de connexion : achat de carburant payé en espèces.'], questions: { test: { type: 'choice', criteria: { achat: 'Achat', vente: 'Vente' } } } }),
+      signal: AbortSignal.timeout(60_000), redirect: 'error',
+    })
+  } catch {
+    return { ok: false, message: 'OpenRouter est injoignable depuis le serveur.' }
+  }
+  if (res.ok) return { ok: true, message: `Le modèle de décision « ${cfg.model} » répond, en ${Date.now() - started} ms.` }
+  const reason = res.status === 401 || res.status === 403 ? 'clé refusée' : res.status === 402 ? 'crédit insuffisant' : res.status === 429 ? 'limite du modèle gratuit atteinte, réessayez plus tard'
+    : res.status === 404 ? `modèle « ${cfg.model} » introuvable ou sans fournisseur disponible` : `HTTP ${res.status}`
+  return { ok: false, message: `Échec du modèle de décision : ${reason}.` }
+}
+
 export async function probeEmbeddings(config: Config): Promise<ProbeResult> {
   const cfg = config.ai.embeddings
   if (!cfg) throw notSet()

@@ -85,6 +85,11 @@ export interface AiConfig {
   local: { baseUrl: string; apiKey: string | undefined; models: { light: string; heavy: string }; external: boolean } | undefined
   /** Embeddings for knowledge search (OpenAI-compatible /embeddings). `external` providers need consent. */
   embeddings: { baseUrl: string; apiKey: string | undefined; model: string; external: boolean } | undefined
+  /**
+   * A decision model on OpenRouter (POST /decisions: typed answers — choice, yes/no, score — never free text), used by the
+   * accounting agent to classify operations. Same key as OpenRouter; always external (consent, pseudonymisation).
+   */
+  decider: { apiKey: string; baseUrl: string; model: string; fallback: string | undefined } | undefined
   /** Response cache lifetime. 0 disables the cache. */
   cacheTtlHours: number
 }
@@ -110,7 +115,10 @@ function readAi(env: NodeJS.ProcessEnv): AiConfig {
   const deepseekKey = env.DEEPSEEK_API_KEY?.trim()
   const openrouterKey = env.OPENROUTER_API_KEY?.trim()
   // Model names change often at OpenRouter: the operator names the model, none is assumed.
-  if (openrouterKey && !env.AKILI_OPENROUTER_MODEL_HEAVY?.trim()) fail('AKILI_OPENROUTER_MODEL_HEAVY', 'is required with OPENROUTER_API_KEY (e.g. anthropic/claude-3-haiku)')
+  const openrouterHeavy = env.AKILI_OPENROUTER_MODEL_HEAVY?.trim()
+  const deciderModel = env.AKILI_OPENROUTER_DECIDER_MODEL?.trim()
+  // A key alone is valid with a chat model, a decision model, or both.
+  if (openrouterKey && !openrouterHeavy && !deciderModel) fail('AKILI_OPENROUTER_MODEL_HEAVY', 'is required with OPENROUTER_API_KEY (e.g. anthropic/claude-3-haiku), unless AKILI_OPENROUTER_DECIDER_MODEL is set')
   const localUrl = url(env, 'AKILI_LOCAL_MODEL_URL')
   const embeddingsUrl = url(env, 'AKILI_EMBEDDINGS_URL')
   if (localUrl && !env.AKILI_LOCAL_MODEL_HEAVY?.trim()) fail('AKILI_LOCAL_MODEL_HEAVY', 'is required with AKILI_LOCAL_MODEL_URL (the model name served there)')
@@ -125,9 +133,13 @@ function readAi(env: NodeJS.ProcessEnv): AiConfig {
       // Names from the model catalog of the pinned DeepSeek Harness; to verify on DeepSeek's site (rule 12).
       models: { light: env.AKILI_DEEPSEEK_MODEL_LIGHT?.trim() || 'deepseek-flash', heavy: env.AKILI_DEEPSEEK_MODEL_HEAVY?.trim() || 'deepseek-v4-pro' },
     } : undefined,
-    openrouter: openrouterKey ? {
+    openrouter: openrouterKey && openrouterHeavy ? {
       apiKey: openrouterKey, baseUrl: url(env, 'OPENROUTER_BASE_URL', 'https://openrouter.ai/api/v1')!,
-      models: { light: env.AKILI_OPENROUTER_MODEL_LIGHT?.trim() || env.AKILI_OPENROUTER_MODEL_HEAVY!.trim(), heavy: env.AKILI_OPENROUTER_MODEL_HEAVY!.trim() },
+      models: { light: env.AKILI_OPENROUTER_MODEL_LIGHT?.trim() || openrouterHeavy, heavy: openrouterHeavy },
+    } : undefined,
+    decider: openrouterKey && deciderModel ? {
+      apiKey: openrouterKey, baseUrl: url(env, 'OPENROUTER_BASE_URL', 'https://openrouter.ai/api/v1')!,
+      model: deciderModel, fallback: env.AKILI_OPENROUTER_DECIDER_FALLBACK?.trim() || undefined,
     } : undefined,
     local: localUrl ? {
       baseUrl: localUrl, apiKey: env.AKILI_LOCAL_MODEL_KEY?.trim() || undefined,

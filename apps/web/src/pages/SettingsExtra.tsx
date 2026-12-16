@@ -22,7 +22,7 @@ interface AiStatus {
   access: { allowed: boolean; reason: string | null; order: string[] }
   settings: { enabled: boolean; mode: 'external' | 'local'; use_for_extraction: boolean; use_for_chat: boolean; monthly_token_limit: number | null }
   externalConsent: boolean
-  providers: { anthropic: { light: string; heavy: string } | null; deepseek: { light: string; heavy: string } | null; openrouter: { light: string; heavy: string } | null; local: { light: string; heavy: string } | null; embeddings: { model: string; external: boolean } | null }
+  providers: { anthropic: { light: string; heavy: string } | null; deepseek: { light: string; heavy: string } | null; openrouter: { light: string; heavy: string } | null; local: { light: string; heavy: string } | null; embeddings: { model: string; external: boolean } | null; decider?: { model: string; fallback: string | null } | null }
 }
 
 export function AiSettings() {
@@ -40,6 +40,10 @@ export function AiSettings() {
       <div className="card card-pad stack">
         <div className="spread"><b>Intelligence artificielle</b><span className={`badge ${s.access.allowed ? 'green' : 'neutral'}`}>{s.access.allowed ? 'Active' : 'Inactive'}</span></div>
         {!s.access.allowed && s.access.reason && <span className="small muted">{s.access.reason}</span>}
+        {p.decider && (() => {
+          const on = s.settings.enabled && s.settings.use_for_chat && s.settings.mode === 'external' && s.externalConsent
+          return <span className="small"><span className={`badge ${on ? 'green' : 'neutral'}`}>{on ? 'Actif' : 'Inactif'}</span> Agent comptable OHADA : modèle de décision <span className="mono">{p.decider.model}</span>{p.decider.fallback ? <> (secours <span className="mono">{p.decider.fallback}</span>)</> : null}.{on ? ' Il classe les opérations ; le code calcule tout.' : ' Pour l’activer : IA activée, questions libres cochées, fournisseur externe et consentement donné. Sans lui, l’agent classe par règles.'}</span>
+        })()}
         <span className="small muted">Sans IA, tout fonctionne : les documents sont lus sur ce serveur (OCR et lecture locale) et les commandes de l'assistant répondent. L'IA ajoute la lecture plus fine des documents, les questions libres et l'usage des outils.</span>
         <label className="small row" style={{ gap: 6 }}><input type="checkbox" disabled={!admin} checked={form.enabled} onChange={e => setForm({ ...form, enabled: e.target.checked })} /> Activer l'IA pour l'organisation</label>
         <div className="field"><label>Où les modèles s'exécutent</label>

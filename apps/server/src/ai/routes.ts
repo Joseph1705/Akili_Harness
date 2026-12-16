@@ -42,6 +42,8 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
         openrouter: ai.openrouter ? { light: ai.openrouter.models.light, heavy: ai.openrouter.models.heavy } : null,
         local: ai.local ? { light: ai.local.models.light, heavy: ai.local.models.heavy } : null,
         embeddings: ai.embeddings ? { model: ai.embeddings.model, external: ai.embeddings.external } : null,
+        // The accounting agent's decision model (OpenRouter /decisions), usable with AI on, consent and external mode.
+        decider: ai.decider ? { model: ai.decider.model, fallback: ai.decider.fallback ?? null } : null,
       },
     }
   })

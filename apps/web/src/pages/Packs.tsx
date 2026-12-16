@@ -111,8 +111,8 @@ export function Packs() {
             <div className="callout"><Icon name="check" size={16} /><span><b>Validation humaine avant tout envoi</b>Obligatoire. L'agent prépare, vous décidez.</span></div>
             <p className="tiny muted" style={{ margin: 0 }}>Les montants et la TVA sont calculés par le code à partir de vos contrats. Aucun document n'est envoyé à un fournisseur externe.</p>
             {allowed ? (<>
-              {step < 3 && <button className="btn primary" disabled={!pack?.available || name.trim().length < 2} onClick={() => setStep(3)}>Tester sur 5 documents</button>}
-              {!testAgent && <button className="btn" disabled={!pack?.available || busy} onClick={async () => { const id = await create(); if (id) { toast('Agent créé.'); navigate('/sessions/nouvelle') } }}>Créer sans tester</button>}
+              {step < 3 && selected !== 'comptabilite-ohada' && <button className="btn primary" disabled={!pack?.available || name.trim().length < 2} onClick={() => setStep(3)}>Tester sur 5 documents</button>}
+              {!testAgent && <button className="btn" disabled={!pack?.available || busy} onClick={async () => { const id = await create(); if (id) { toast('Agent créé.'); navigate('/sessions/nouvelle') } }}>{selected === 'comptabilite-ohada' ? 'Créer l’agent' : 'Créer sans tester'}</button>}
             </>) : <p className="small muted">Seuls les propriétaires et administrateurs créent des agents.</p>}
           </div>
         </div>

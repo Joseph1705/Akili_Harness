@@ -74,8 +74,11 @@ export const SECTIONS: readonly SettingSection[] = [
       { key: 'OPENROUTER_API_KEY', label: 'Clé API', kind: 'secret', placeholder: 'sk-or-…' },
       { key: 'AKILI_OPENROUTER_MODEL_HEAVY', label: 'Modèle lourd (documents longs, outils)', kind: 'text', placeholder: 'fournisseur/modèle', pattern: { re: /^[a-z0-9][\w.-]*\/[\w.:-]+$/i, example: 'anthropic/claude-3-haiku' } },
       { key: 'AKILI_OPENROUTER_MODEL_LIGHT', label: 'Modèle léger (facultatif)', kind: 'text', placeholder: 'Sans valeur : le modèle lourd', pattern: { re: /^[a-z0-9][\w.-]*\/[\w.:-]+$/i, example: 'meta-llama/llama-3.2-3b-instruct' } },
+      { key: 'AKILI_OPENROUTER_DECIDER_MODEL', label: 'Modèle de décision (agent comptable)', kind: 'text', placeholder: 'perplexity/pplx-decider-v1.3:free', pattern: { re: /^[a-z0-9~][\w.-]*\/[\w.:-]+$/i, example: 'perplexity/pplx-decider-v1.3:free' } },
+      { key: 'AKILI_OPENROUTER_DECIDER_FALLBACK', label: 'Modèle de décision de secours (facultatif)', kind: 'text', placeholder: 'perplexity/pplx-decider-flash-v1.3:free', pattern: { re: /^[a-z0-9~][\w.-]*\/[\w.:-]+$/i, example: 'perplexity/pplx-decider-flash-v1.3:free' } },
     ],
-    check: needs('OPENROUTER_API_KEY', 'AKILI_OPENROUTER_MODEL_HEAVY', 'Indiquez le nom du modèle lourd OpenRouter (ex. anthropic/claude-3-haiku).'),
+    check: (env: Env) => has(env, 'OPENROUTER_API_KEY') && !has(env, 'AKILI_OPENROUTER_MODEL_HEAVY') && !has(env, 'AKILI_OPENROUTER_DECIDER_MODEL')
+      ? 'Indiquez le nom du modèle lourd OpenRouter (ex. anthropic/claude-3-haiku) ou un modèle de décision.' : null,
   },
   {
     id: 'other_model',

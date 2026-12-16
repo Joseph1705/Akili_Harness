@@ -8,12 +8,16 @@ import type { OrgContext, User } from '../auth/context.js'
 import { balance } from '../credits.js'
 import { formatMoney } from '../invoicing/compute.js'
 import { runAgent } from '../ai/agent.js'
+import { ACCOUNTING_PACK, answerAccounting } from '../accounting/agent.js'
+import type { Report } from '../accounting/report.js'
 
 export interface Reply {
   text: string
   items?: Array<{ label: string; value: string; href?: string }>
   approvals?: Array<{ id: string; summary: string }>
   model?: string
+  /** The accounting agent's report (tables built by code), rendered by the session screen. */
+  report?: Report
 }
 
 export const COMMANDS = [
@@ -26,6 +30,11 @@ export const COMMANDS = [
 
 export async function answer(app: FastifyInstance, org: OrgContext, user: User, sessionId: string, agentId: string | null, text: string): Promise<Reply> {
   const { db } = app.deps
+  // The accounting agent (its own pack) answers everything in its sessions, commands included.
+  if (agentId) {
+    const pack = await db.get<{ pack_id: string }>('SELECT pack_id FROM agents WHERE id = ? AND org_id = ?', agentId, org.id)
+    if (pack?.pack_id === ACCOUNTING_PACK) return answerAccounting(app, { org, user, sessionId, agentId, text })
+  }
   const command = text.trim().split(/\s+/)[0]!.toLowerCase()
   switch (command) {
     case '/aide':

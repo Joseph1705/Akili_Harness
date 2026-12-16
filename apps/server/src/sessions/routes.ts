@@ -44,7 +44,8 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
   app.post('/sessions/:id/messages', async (request) => {
     const org = orgOf(request, CAN.operate)
     const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
-    const { text } = z.object({ text: z.string().trim().min(1, 'Message vide.').max(4000) }).strict().parse(request.body)
+    // An accounting dossier pasted whole (balance, rates, operations) runs to several pages.
+    const { text } = z.object({ text: z.string().trim().min(1, 'Message vide.').max(60_000, 'Message trop long (60 000 caractères au plus).') }).strict().parse(request.body)
     const session = await db.get<{ agent_id: string | null }>('SELECT agent_id FROM chat_sessions WHERE id = ? AND org_id = ?', id, org.id)
     if (!session) throw notFound('Session')
     await addEvent(db, org.id, id, 'user', { text })

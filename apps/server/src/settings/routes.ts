@@ -12,7 +12,8 @@ import { RateLimiter } from '../auth/rate-limit.js'
 import type { Config } from '../config.js'
 import { badRequest, HttpError, notFound } from '../errors.js'
 import { SASPAY_LIVE, SASPAY_SANDBOX, SECTIONS, normalizeChanges, type SectionId, type SettingSection } from './catalog.js'
-import { probeEmbeddings, probeGoogle, probeModels, type ProbeResult } from './probe.js'
+import { probeDecider, probeEmbeddings, probeGoogle, probeModels, type ProbeResult } from './probe.js'
+import { serverProviders } from '../ai/router.js'
 import { loadStored, reloadSettings, resolveSettings, sealSetting, storedProblems, type Stored } from './store.js'
 
 const Params = z.object({ section: z.string().max(40) })
@@ -183,7 +184,10 @@ export async function platformSettingsRoutes(app: FastifyInstance): Promise<void
     if (!section.testable) throw notFound('Test')
     if (!tests.take(`settings-test:${user.id}`, 10, 10 * 60_000)) throw new HttpError(429, 'rate_limited', 'Trop de tests à la suite. Patientez quelques minutes.')
     const provider = PROVIDER[section.id]
-    const result: ProbeResult = provider ? await probeModels(app, provider)
+    // OpenRouter with only a decision model (accounting agent): test that model instead of a chat model.
+    const deciderOnly = provider === 'openrouter' && !serverProviders(app).openrouter && Boolean(app.deps.config.ai.decider)
+    const result: ProbeResult = deciderOnly ? await probeDecider(app.deps.config)
+      : provider ? await probeModels(app, provider)
       : section.id === 'embeddings' ? await probeEmbeddings(config)
         : await probeGoogle(config)
     await audit(db, { orgId: null, userId: user.id }, 'platform.settings_tested', 'platform_settings', section.id, { ok: result.ok })

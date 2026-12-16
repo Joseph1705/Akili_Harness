@@ -87,6 +87,7 @@ export function Shell({ crumb, title, actions, children }: { crumb: string; titl
         <nav className="nav">
           <NavLink to="/tickets"><Icon name="chat" /> Tickets <span className={`count${tickets ? ' on' : ''}`}>{tickets}</span></NavLink>
           <NavLink to="/validations"><Icon name="check" /> Validations <span className={`count${pending ? ' on' : ''}`}>{pending}</span></NavLink>
+          <NavLink to="/comptabilite"><Icon name="bank" /> Comptabilité</NavLink>
           <NavLink to="/packs"><Icon name="diamond" /> Packs d'agents</NavLink>
           <NavLink to="/" end><Icon name="activity" /> Activité</NavLink>
           <NavLink to="/credits"><Icon name="coin" /> Crédits</NavLink>

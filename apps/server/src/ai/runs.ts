@@ -38,7 +38,7 @@ export function excerpt(text: string, max = 2000): string {
 
 export interface RunInfo {
   orgId: string
-  purpose: 'chat' | 'extraction' | 'embedding' | 'eval' | 'ticket'
+  purpose: 'chat' | 'extraction' | 'embedding' | 'eval' | 'ticket' | 'accounting'
   userId?: string | null
   agentId?: string | null
   sessionId?: string | null
