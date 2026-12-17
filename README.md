@@ -1,4 +1,4 @@
-# [NOM_MARQUE] — harness d'agents IA souverain
+# AKILI — harness d'agents IA souverain
 
 > **Installer le projet sur un ordinateur, pas à pas (WhatsApp, Gmail, IA, présentation) : [`INSTALLATION.md`](INSTALLATION.md).**
 
