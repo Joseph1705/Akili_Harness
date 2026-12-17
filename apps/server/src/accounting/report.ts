@@ -15,6 +15,8 @@ export interface ReportMeta {
   classification: 'model' | 'rules'
   model: string | null
   modelNotice: string | null
+  /** The reading model's contribution: fields filled (checked against the text), values rejected, operations split. */
+  reader?: { model: string | null; notice: string | null; filled: number; rejected: number; split: boolean }
 }
 
 export type Report = ReturnType<typeof buildReport>
@@ -78,6 +80,7 @@ export function buildReport(dossier: ParsedDossier, classified: Classified[], en
       title: dossier.company ? `Dossier comptable — ${dossier.company}` : 'Traitement comptable',
       company: dossier.company, period, currency: cur, periodStart: engine.periodStart, periodEnd: engine.periodEnd,
       dossierId: meta.dossierId, batchId: meta.batchId, classification: meta.classification, model: meta.model, modelNotice: meta.modelNotice,
+      reader: meta.reader ?? null,
       counts: { operations: classified.length, entries: engine.entries.length, pending: engine.entries.filter(e => e.status === 'pending').length },
       rates: dossier.rates.map(r => ({ date: r.date, currency: r.currency, rate: formatRate(r.rateMicro) })),
       sources: [CHART_SOURCE, 'TVA RDC 16 % : Ordonnance-loi n° 10/001 du 20 août 2010 — à vérifier sur le texte officiel et les lois de finances en vigueur.'],
@@ -126,7 +129,10 @@ export function summaryText(report: Report, extra: string[] = []): string {
     h.classification === 'model'
       ? `Classement : modèle de décision ${h.model} et règles du module d’accord sur ${agreed}/${report.operations.length} opération(s) ; montants, conversions et totaux calculés par le code.`
       : `Classement par les règles du module (sans modèle d’IA${h.modelNotice ? ` : ${h.modelNotice}` : ''}) ; montants, conversions et totaux calculés par le code.`,
-    report.trialBalance.balanced ? `Balance équilibrée : ${money(report.trialBalance.totals.closingDebit)} au débit et au crédit.` : 'Attention : balance déséquilibrée.',
+    h.reader?.model
+      ? `Lecture : code + modèle de lecture ${h.reader.model}${h.reader.split ? ' (découpage des opérations par le modèle)' : ''} — ${h.reader.filled} complément(s) vérifié(s) dans le texte, ${h.reader.rejected} valeur(s) rejetée(s).`
+      : `Lecture par le code${h.reader?.notice ? ` (modèle de lecture non utilisé : ${h.reader.notice})` : ''}.`,
+        report.trialBalance.balanced ? `Balance équilibrée : ${money(report.trialBalance.totals.closingDebit)} au débit et au crédit.` : 'Attention : balance déséquilibrée.',
     report.journal.length > 0 && h.periodEnd ? `Résultat avant impôt : ${money(result)}. Trésorerie : ${money(report.statements.cashFlow.closing)}.` : '',
     ...extra,
     `${report.controls.filter(c => c.level !== 'info').length} point(s) de contrôle à examiner. Le détail (journal, grand livre, balance, TVA, stocks, immobilisations, paie, états financiers, contrôle interne, rapport) est ci-dessous.`,

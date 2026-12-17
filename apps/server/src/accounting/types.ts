@@ -10,7 +10,9 @@ export const JOURNALS: Record<Journal, string> = {
 export type OpType =
   | 'achat_immobilisation' | 'achat_stock' | 'achat_service' | 'vente'
   | 'encaissement_client' | 'paiement_fournisseur' | 'remboursement_emprunt' | 'frais_bancaires'
-  | 'paie' | 'inventaire' | 'amortissements' | 'autre'
+  | 'paie' | 'inventaire' | 'amortissements'
+  | 'apport_capital' | 'emprunt_obtenu' | 'virement_interne' | 'reglement_etat_social'
+  | 'autre'
 
 /** What the purchase is: decides the expense, stock or asset account. */
 export type Nature =
@@ -41,6 +43,8 @@ export interface ParsedOperation {
   inventory?: Array<{ label: string; cents: Cents }>
   asset?: { lifeYears: number | null; serviceDate: string | null }
   missing: string[]
+  /** Fields the reading model supplied (checked against the text) where the code had found nothing. */
+  filledByModel?: string[]
 }
 
 export interface OpeningLine { label: string; debit: Cents | null; credit: Cents | null; sideUnknown?: true }
@@ -58,6 +62,10 @@ export interface ParsedDossier {
   rates: Array<{ date: string; currency: string; rateMicro: number }>
   operations: ParsedOperation[]
   warnings: string[]
+  /** How the operations were written: "Opération N" headings, a table, dated lines, or one block. */
+  structure?: 'headers' | 'table' | 'dated' | 'single'
+  /** Information to show in the controls (e.g. what the reading model added or what was rejected). */
+  notes?: Array<{ opRef: string | null; message: string }>
 }
 
 /** One classified operation, ready for the entry templates. */

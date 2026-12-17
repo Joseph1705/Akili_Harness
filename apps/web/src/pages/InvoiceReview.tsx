@@ -11,10 +11,10 @@ import { Icon } from '../icons'
 import { can, useSession } from '../state'
 import { PAYMENT_LABEL, SOURCE_LABEL } from './Invoices'
 
-interface Line { code: string; label: string; unit: string; qty: string; qty_milli: number; unit_cents: number; amount_cents: number }
+interface Line { code: string; label: string; unit: string; qty: string; qty_milli: number; unit_cents: number; amount_cents: number; extra?: Record<string, string> }
 interface Check { id: string; status: 'ok' | 'warning' | 'error' | 'info'; title: string; note: string }
 interface Invoice {
-  id: string; number: string; status: 'draft' | 'validated' | 'rejected'; source: 'report' | 'document' | 'manual'; currency: string; lines: Line[]
+  id: string; number: string; status: 'draft' | 'validated' | 'rejected'; source: 'report' | 'document' | 'manual' | 'tickets' | 'message'; currency: string; lines: Line[]; line_columns?: string[]
   subtotal_cents: number; discount_cents: number; vat_rate_bp: number; vat_cents: number; total_cents: number; issue_date: string; due_date: string
   po_number: string | null; reference: string | null; period: string | null; notes: string | null; checks: Check[]
   created_at: string; decided_at: string | null; reject_reason: string | null; corrections: Array<{ code: string; before: string; after: string; note: string | null }>
@@ -38,7 +38,8 @@ function toForm(inv: Invoice): InvoiceInput {
     client: { id: inv.client.id }, reference: inv.reference, po_number: inv.po_number, period: inv.period, issue_date: inv.issue_date, due_date: inv.due_date,
     currency: inv.currency === 'CDF' ? 'CDF' : 'USD', vat_rate_bp: inv.vat_rate_bp, notes: inv.notes,
     discount: inv.discount_cents ? { type: 'amount', value: (inv.discount_cents / 100).toFixed(2) } : null,
-    lines: inv.lines.map(l => ({ description: l.label, quantity: l.qty, unit: l.unit, unit_price: (l.unit_cents / 100).toFixed(2) })),
+    lines: inv.lines.map(l => ({ description: l.label, quantity: l.qty, unit: l.unit, unit_price: (l.unit_cents / 100).toFixed(2), ...(l.extra ? { values: l.extra } : {}) })),
+    ...(inv.line_columns?.length ? { columns: inv.line_columns } : {}),
   }
 }
 
@@ -119,10 +120,11 @@ export function InvoiceReview() {
               </div>
             </div>
             <table style={{ marginTop: 26 }}>
-              <thead><tr><th>Désignation</th><th className="num">Qté</th><th className="num">P.U. {inv.currency}</th><th className="num">Total {inv.currency}</th></tr></thead>
+              <thead><tr><th>Désignation</th>{(inv.line_columns ?? []).map(c => <th key={c}>{c}</th>)}<th className="num">Qté</th><th className="num">P.U. {inv.currency}</th><th className="num">Total {inv.currency}</th></tr></thead>
               <tbody>{inv.lines.map(l => (
                 <tr key={l.code}>
                   <td>{l.label}{inv.source === 'report' && <div className="tiny muted mono">{l.code}</div>}</td>
+                  {(inv.line_columns ?? []).map(c => <td key={c} className="small">{l.extra?.[c] ?? ''}</td>)}
                   <td className="num">{mode === 'correct'
                     ? <input className="qty" aria-label={`Quantité ${l.code}`} value={qty[l.code] ?? ''} onChange={e => setQty(q => ({ ...q, [l.code]: e.target.value }))} />
                     : `${qtyFr(l.qty)} ${unitShort(l.unit)}`}</td>

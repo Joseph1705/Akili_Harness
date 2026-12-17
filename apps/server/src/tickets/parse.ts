@@ -6,6 +6,7 @@
  * Either way the reading is a proposal: the contract, the service, the duplicates and the status are decided by code
  * (tickets/evaluate.ts), and a person chooses what is invoiced.
  */
+import { SourceCheck } from '../accounting/reader.js'
 
 export interface TicketFields {
   ticket: string | null
@@ -20,9 +21,24 @@ export interface TicketFields {
   notes: string | null
 }
 
+/**
+ * An invoice the message describes (any billable work, not only loads): columns chosen for that work, lines with what
+ * the message says. A quantity or price not written in the message stays null — a person fills it (rule 6).
+ */
+export interface MessageInvoice {
+  client: string | null
+  currency: 'USD' | 'CDF' | null
+  reference: string | null
+  date: string | null
+  columns: string[]
+  lines: Array<{ description: string; quantity: string | null; unit: string | null; unit_price: string | null; values: Record<string, string> }>
+  notes: string | null
+}
+
 export interface MessageReading {
   classification: 'job' | 'other'
   tickets: TicketFields[]
+  invoice?: MessageInvoice | null
   /** The message contains instructions addressed to an AI (flagged for the person; never followed). */
   suspicious: boolean
 }
@@ -119,8 +135,40 @@ const text = (v: unknown, max: number): string | null => {
   return value || null
 }
 
+const RESERVED = /^(d[ée]signation|description|libell[ée]|quantit[ée]|qt[ée]|unit[ée]|prix|p\.?u\.?|montant|total|tva)$/i
+
+/** The invoice part of a model's answer, every number and value checked against the message itself. */
+export function normalizeMessageInvoice(raw: unknown, message: string): MessageInvoice | null {
+  if (!raw || typeof raw !== 'object') return null
+  const o = raw as Record<string, unknown>
+  const check = new SourceCheck(message)
+  const columns = [...new Set((Array.isArray(o.columns) ? o.columns : []).map(c => text(c, 30)).filter((c): c is string => Boolean(c) && !RESERVED.test(c!)))].slice(0, 6)
+  const lines = (Array.isArray(o.lines) ? o.lines : []).slice(0, 50).map(item => {
+    const l = (item ?? {}) as Record<string, unknown>
+    const description = text(l.description, 300)
+    if (!description) return null
+    const qty = check.amount('Quantité', l.quantity)
+    const price = check.amount('Prix unitaire', l.unit_price)
+    const raw = (l.values && typeof l.values === 'object' ? l.values : {}) as Record<string, unknown>
+    // A column value must be read in the message: "Kinshasa" never appears if the message did not say it.
+    const values = Object.fromEntries(columns.map(c => [c, check.text(c, raw[c], 80)]).filter((e): e is [string, string] => Boolean(e[1])))
+    return {
+      description, quantity: qty !== null && qty > 0 ? String(qty / 100) : null, unit: text(l.unit, 30),
+      unit_price: price !== null ? (price / 100).toFixed(2) : null, values,
+    }
+  }).filter((l): l is NonNullable<typeof l> => l !== null)
+  if (!lines.length) return null
+  const used = columns.filter(c => lines.some(l => l.values[c]))
+  const cur = typeof o.currency === 'string' ? o.currency.toUpperCase() : ''
+  const date = typeof o.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.date) ? check.date('Date', o.date) : null
+  return {
+    client: check.text('Client', o.client, 120), currency: cur === 'USD' || cur === 'CDF' ? cur : null, reference: check.text('Référence', o.reference, 60),
+    date, columns: used, lines, notes: typeof o.notes === 'string' && o.notes.trim() ? o.notes.trim().slice(0, 500) : null,
+  }
+}
+
 /** A model's answer, validated: anything malformed becomes null rather than being trusted. */
-export function normalizeModelReading(raw: unknown): MessageReading {
+export function normalizeModelReading(raw: unknown, message?: string): MessageReading {
   const o = (raw ?? {}) as Record<string, unknown>
   const list = Array.isArray(o.tickets) ? o.tickets : []
   const tickets = list.slice(0, MAX_TICKETS).map((item): TicketFields => {
@@ -133,7 +181,8 @@ export function normalizeModelReading(raw: unknown): MessageReading {
       notes: typeof t.notes === 'string' && t.notes.trim() ? t.notes.trim().slice(0, 500) : null,
     }
   }).filter(t => t.ticket || t.tonnes || t.contract || t.truck || t.job)
-  return { classification: o.classification === 'job' && tickets.length ? 'job' : 'other', tickets, suspicious: o.suspicious_instructions === true }
+  const invoice = message !== undefined ? normalizeMessageInvoice(o.invoice, message) : null
+  return { classification: o.classification === 'job' && (tickets.length || invoice) ? 'job' : 'other', tickets, invoice, suspicious: o.suspicious_instructions === true }
 }
 
 const nullable = (schema: Record<string, unknown>) => ({ anyOf: [schema, { type: 'null' }] })
@@ -157,5 +206,23 @@ export const TICKET_SCHEMA = {
       },
     },
     suspicious_instructions: { type: 'boolean' },
+    invoice: nullable({
+      type: 'object',
+      properties: {
+        client: nullable({ type: 'string' }), currency: nullable({ type: 'string', enum: ['USD', 'CDF'] }), reference: nullable({ type: 'string' }),
+        date: nullable({ type: 'string', format: 'date' }), notes: nullable({ type: 'string' }),
+        columns: { type: 'array', items: { type: 'string' }, description: 'Colonnes utiles pour ce travail (ex. Camion, Ticket, Technicien, Heures, Lieu), 6 au plus' },
+        lines: {
+          type: 'array',
+          items: {
+            type: 'object', required: ['description', 'quantity', 'unit', 'unit_price', 'values'],
+            properties: {
+              description: { type: 'string' }, quantity: nullable({ type: 'string' }), unit: nullable({ type: 'string' }), unit_price: nullable({ type: 'string' }),
+              values: { type: 'object', additionalProperties: { type: 'string' }, description: 'Valeur de chaque colonne pour cette ligne' },
+            },
+          },
+        },
+      },
+    }),
   },
 }

@@ -19,6 +19,8 @@ export const LineInput = z.object({
   quantity: z.string().trim().regex(/^\d{1,9}([.,]\d{1,3})?$/, 'Quantité : nombre positif, 3 décimales au plus.'),
   unit: z.string().trim().max(30).nullable().optional(),
   unit_price: z.string().trim().regex(/^\d{1,12}([.,]\d{1,2})?$/, 'Prix unitaire : nombre avec 2 décimales au plus.'),
+  /** Values of the invoice's own columns for this line (Camion, Ticket, Technicien…). */
+  values: z.record(z.string().trim().max(80)).optional(),
 }).strict()
 export type LineInput = z.infer<typeof LineInput>
 
@@ -35,6 +37,8 @@ export const InvoiceInput = z.object({
   vat_rate_bp: z.number().int().min(0).max(10_000),
   discount: z.object({ type: z.enum(['amount', 'percent']), value: z.string().trim().min(1).max(20) }).strict().nullable().optional(),
   notes: z.string().trim().max(1000).nullable().optional(),
+  /** Columns chosen for the work billed, shown with each line. */
+  columns: z.array(z.string().trim().min(1).max(30)).max(6).optional(),
 }).strict().refine(i => i.due_date >= i.issue_date, { message: "L'échéance ne peut pas précéder la date de la facture.", path: ['due_date'] })
 export type InvoiceInput = z.infer<typeof InvoiceInput>
 
@@ -69,6 +73,7 @@ export function buildInvoice(input: InvoiceInput, client: Pick<Client, 'name' | 
     return {
       code: `L${i + 1}`, label: l.description, unit: l.unit?.trim() || '', qty, qty_milli: qtyMilli,
       unit_cents: parseMoney(l.unit_price.replace(',', '.')), amount_cents: 0,
+      ...(l.values && Object.keys(l.values).length ? { extra: Object.fromEntries(Object.entries(l.values).filter(([k, v]) => (!input.columns || input.columns.includes(k)) && v)) } : {}),
     }
   })
   const subtotalBefore = computeInvoice(lines.map(l => ({ qtyMilli: l.qty_milli, unitCents: l.unit_cents })), 0).subtotalCents

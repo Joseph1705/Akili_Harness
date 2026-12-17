@@ -58,6 +58,13 @@ Les **Livres** existent en deux vues : *provisoire* (propositions + validées) e
 
 Un bon score ne prouve pas la conformité fiscale.
 
+## Formats acceptés
+
+Dossier en « Opération 1, 2… », tableau d'opérations (Date, Pièce, Libellé, Montant), une opération par ligne datée,
+ou simple récit. Quand le texte est difficile, l'agent fait relire par un second modèle (« modèle de lecture ») : tout
+ce qu'il propose est vérifié dans votre texte ; un montant qu'il aurait calculé ou inventé est rejeté, et le rapport le
+dit (onglet Contrôle interne).
+
 ## À savoir
 
 - Le plan comptable et la TVA de 16 % sont marqués « à vérifier » tant qu'un expert ne les a pas contrôlés sur les

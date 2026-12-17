@@ -11,6 +11,14 @@
 - Écran Comptabilité (tableau de bord, écritures, livres provisoires / validés, exports Excel et CSV).
 - Tests : `apps/server/tests/accounting-*.test.ts` (voir `ACCOUNTING_TESTS.md`).
 
+## Ajouté en 0.7.0
+
+- Modèle de lecture vérifié, formats d'exercice variés, quatre nouvelles natures d'opération (voir `ACCOUNTING_MODULE.md`).
+- Factures proposées depuis les messages, avec colonnes adaptées (`tickets/read.ts`, `tickets/routes.ts › /proposals`,
+  onglet Tickets › Factures proposées (IA)).
+- Vérifié en réel (modèles OpenRouter gratuits, données fictives) : 4 exercices, résultats exacts ; le contrôle a
+  rejeté les montants calculés par le modèle (TVA, TTC) et un numéro de pièce mal attribué.
+
 ## Pas encore fait (par ordre de valeur)
 
 1. **Import de pièces** (PDF, photos, Excel, relevés) vers la comptabilité : réutiliser `documents/extract.ts` et

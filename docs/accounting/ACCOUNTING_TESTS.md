@@ -21,6 +21,15 @@ Cas de référence : `fixtures/accounting/katanga-mars-2026.md` (copie de `test.
 | Total du bilan | 4 787 327 893,34 (actif = passif) |
 | Flux : opérationnel / investissement / financement | +96 732 160 / −363 660 000 / −40 000 000 |
 
+## Autres cas d'essai (0.7.0)
+
+| Cas | Format | Résultat attendu (CDF) | Test |
+|---|---|---|---|
+| Boutique Lumière, avril 2026 | lignes datées, ouverture en liste, cours dans une phrase | résultat 3 600 000 ; banque 56 580 000 ; bilan 112 996 000 | `accounting-exercises.test.ts` |
+| Services Techniques Kasaï, mai 2026 | tableau d'opérations, ouverture en tableau, cours sur une ligne | résultat 26 054 800 ; banque 83 827 300 ; bilan 131 733 700 | `accounting-exercises.test.ts` |
+| Kivu Fresh, juin 2026 | récit libre (découpé par le modèle de lecture) | résultat 1 000 000 ; banque 1 160 000 | `accounting-reader*.test.ts` |
+| Factures depuis un message | réparation (colonnes Technicien, Lieu) ; chargements sans contrat | prix du message seulement, sinon vides | `tickets-flow.test.ts` |
+
 ## Couverture de la liste de `compta.md` §13
 
 | Cas demandé | Test |

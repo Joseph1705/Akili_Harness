@@ -53,7 +53,7 @@ export async function invoiceRoutes(app: FastifyInstance): Promise<void> {
     const q = z.object({
       status: z.enum(['draft', 'validated', 'rejected']).optional(),
       payment: z.enum(['unpaid', 'partial', 'paid']).optional(),
-      source: z.enum(['report', 'document', 'manual', 'tickets']).optional(),
+      source: z.enum(['report', 'document', 'manual', 'tickets', 'message']).optional(),
       client: z.string().uuid().optional(),
       q: z.string().trim().max(80).optional(),
       from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -135,10 +135,11 @@ export async function invoiceRoutes(app: FastifyInstance): Promise<void> {
         note: 'Facture modifiée', by: request.user!.id, at: now(),
       }]
       await tx.run(`UPDATE invoices SET client_id = ?, lines = ?, subtotal_cents = ?, discount_cents = ?, vat_rate_bp = ?, vat_cents = ?, total_cents = ?,
-        currency = ?, issue_date = ?, due_date = ?, reference = ?, po_number = ?, period = ?, notes = ?, checks = ?, corrections = ? WHERE id = ? AND org_id = ?`,
+        currency = ?, issue_date = ?, due_date = ?, reference = ?, po_number = ?, period = ?, notes = ?, checks = ?, corrections = ?,
+        line_columns = COALESCE(?::jsonb, line_columns) WHERE id = ? AND org_id = ?`,
       client.id, JSON.stringify(built.lines), built.subtotalCents, built.discountCents, built.vatRateBp, built.vatCents, built.totalCents,
       input.currency, input.issue_date, input.due_date, input.reference || null, input.po_number || null, input.period || null, input.notes || null,
-      JSON.stringify(built.checks), JSON.stringify(corrections), id, org.id)
+      JSON.stringify(built.checks), JSON.stringify(corrections), input.columns ? JSON.stringify(input.columns) : null, id, org.id)
       await audit(tx, { orgId: org.id, userId: request.user!.id }, 'invoice.corrected', 'invoice', id, { total_cents: built.totalCents })
     })
     return { invoice: await presentInvoice(db, await loadInvoice(db, org.id, id)) }

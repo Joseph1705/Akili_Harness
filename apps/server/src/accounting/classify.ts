@@ -22,6 +22,10 @@ export const OP_TYPES: Record<OpType, string> = {
   paie: 'Comptabilisation de la paie (salaires, retenues, cotisations)',
   inventaire: "Inventaire physique des stocks en fin de période",
   amortissements: 'Dotations aux amortissements des immobilisations',
+  apport_capital: 'Apport des associés au capital (en numéraire)',
+  emprunt_obtenu: "Emprunt obtenu (fonds reçus d'une banque ou d'un prêteur)",
+  virement_interne: 'Virement de fonds entre banque et caisse (retrait, dépôt)',
+  reglement_etat_social: "Paiement de dettes à l'État ou aux organismes sociaux (TVA due, IPR, CNSS…)",
   autre: 'Autre opération, à examiner par un comptable',
 }
 
@@ -90,29 +94,61 @@ function natureOf(type: OpType, t: string): Nature {
   return natureMatch(type, t) ?? DEFAULT_NATURE[type] ?? 'sans_objet'
 }
 
-/** The rules' opinion. The title weighs first: it names the operation; the text gives the details. */
-export function classifyByRules(op: ParsedOperation): { type: OpType; nature: Nature } {
+export interface RuleOpinion { type: OpType; nature: Nature; strong?: boolean }
+
+/**
+ * The rules' opinion. The title weighs first: it names the operation; the text gives the details. `strong` when the
+ * kind is named outright (title, payroll figures, an invoice it settles…); weak when only guessed from a word of the
+ * text — the decision model may then settle it (mergeClassification).
+ */
+export function classifyByRulesDetailed(op: ParsedOperation): RuleOpinion {
   const title = fold(op.title)
   const t = fold(`${op.title}\n${op.text}`)
-  const type = ((): OpType => {
-    if (/inventaire|stock final/.test(title) || (op.inventory?.length && /inventaire/.test(t))) return 'inventaire'
-    if (/amortissement|dotation/.test(title) || (!op.amounts.ht && !op.amounts.main && /amortissement/.test(t))) return 'amortissements'
-    if (/\bpaie\b|salaires?/.test(title) || op.payroll?.gross) return 'paie'
-    if (/emprunt|pret bancaire/.test(t) && /rembours|echeance|capital/.test(t)) return 'remboursement_emprunt'
-    if (/frais bancaires|commissions? bancaires|agios|frais de tenue de compte/.test(t)) return 'frais_bancaires'
-    if (/acquisition|immobilisation|mise en service/.test(t) || op.asset) return 'achat_immobilisation'
-    if (/encaiss|client\b.{0,40}\b(regle|paie|verse|effectue)|creance/.test(t) && !/factur(e|ation) (client|d.un client)/.test(title)) return 'encaissement_client'
-    if (/paiement fournisseur|reglement fournisseur|dette fournisseur|regle .{0,30}fournisseur/.test(t)) return 'paiement_fournisseur'
-    if (/factur(e|ation).{0,20}client|client.{0,20}factur|\bvente\b|prestation .{0,40}\bpour\b/.test(title) || /facture client/.test(t)) return 'vente'
+  const priced = Boolean(op.amounts.ht || op.amounts.ttc)
+  const decided = ((): [OpType, boolean] => {
+    if (/inventaire|stock final/.test(title) || (op.inventory?.length && /inventaire/.test(t))) return ['inventaire', true]
+    if (/amortissement|dotation/.test(title) || (!op.amounts.ht && !op.amounts.main && /amortissement/.test(t))) return ['amortissements', true]
+    if (/\bpaie\b|salaires?/.test(title) || op.payroll?.gross) return ['paie', true]
+    if (/emprunt|pret bancaire/.test(t) && /rembours|echeance|capital rembours/.test(t)) return ['remboursement_emprunt', true]
+    if (/obtention d.un (pret|emprunt)|(pret|emprunt)[^.\n]{0,60}(obtenu|accorde|recu|credite|debloque)/.test(t)) return ['emprunt_obtenu', true]
+    if (/frais bancaires|commissions? bancaires|agios|frais de tenue de compte/.test(t)) return ['frais_bancaires', true]
+    if (!priced && /\bapport|augmentation de capital|liberation du capital|souscription au capital/.test(t)) return ['apport_capital', true]
+    if (/retrait[^.\n]{0,40}banque|alimenter la caisse|versement[^.\n]{0,40}(especes|caisse)[^.\n]{0,30}banque|depot d.especes|virement interne|transfert de fonds/.test(t)) return ['virement_interne', true]
+    if (!priced && /\b(paiement|reglement|versement|regle|paye)/.test(t) && /tva due|\bcnss\b|\bipr\b|\binpp\b|\bonem\b|\bimpots?\b|cotisations|dettes? (fiscales|sociales)|\bdgi\b|retenues? (a la source|fiscales?)/.test(t)) return ['reglement_etat_social', true]
+    if (/acquisition|immobilisation|mise en service/.test(t) || op.asset) return ['achat_immobilisation', true]
+    if (priced && (/\bventes?\b|facture client|factur(e|ation).{0,20}client|client.{0,20}factur|prestation .{0,40}\bpour\b/.test(title) || /facture client/.test(t))) return ['vente', true]
+    if (/encaiss|client\b.{0,40}\b(regle|paie|verse|effectue)|creance/.test(t) && !/factur(e|ation) (client|d.un client)/.test(title)) return ['encaissement_client', true]
+    if (/paiement fournisseur|reglement fournisseur|dette fournisseur|regle .{0,30}fournisseur/.test(t)) return ['paiement_fournisseur', true]
+    if (/factur(e|ation).{0,20}client|client.{0,20}factur|\bventes?\b|prestation .{0,40}\bpour\b/.test(title)) return ['vente', true]
     const GOODS = /carburant|diesel|gasoil|pieces?|marchandises?|fournitures?|lubrifiants?|pneus?|materiaux|consommables?/
     const SERVICES = /sous-?traitan|maintenance|entretien|reparation|honoraires|loyer|location|prestation d.un|assurance/
     // "Achat de pièces… destinées au magasin de maintenance": goods named in the title outweigh a service word in the text.
-    if (GOODS.test(title) && !SERVICES.test(title)) return 'achat_stock'
-    if (SERVICES.test(t)) return 'achat_service'
-    if (/achat|facture fournisseur|fournisseur|fournitures?/.test(t)) return 'achat_stock'
-    return 'autre'
+    if (GOODS.test(title) && !SERVICES.test(title)) return ['achat_stock', true]
+    if (SERVICES.test(title)) return ['achat_service', true]
+    if (SERVICES.test(t)) return ['achat_service', false]
+    if (/achat|facture fournisseur|fournisseur|fournitures?/.test(t)) return ['achat_stock', false]
+    return ['autre', false]
   })()
-  return { type, nature: natureOf(type, t) }
+  return { type: decided[0], nature: natureOf(decided[0], t), strong: decided[1] }
+}
+
+export function classifyByRules(op: ParsedOperation): { type: OpType; nature: Nature } {
+  const { type, nature } = classifyByRulesDetailed(op)
+  return { type, nature }
+}
+
+/** All operations of a dossier: a payment that names an invoice of the same dossier takes its direction from it. */
+export function classifyAllByRules(ops: ParsedOperation[]): Map<string, RuleOpinion> {
+  const out = new Map(ops.map(op => [op.ref, classifyByRulesDetailed(op)]))
+  for (const op of ops) {
+    const r = out.get(op.ref)!
+    if (r.type !== 'autre' || !op.refInvoice) continue
+    const source = ops.find(o => o.ref !== op.ref && o.piece === op.refInvoice)
+    const kind = source ? out.get(source.ref)!.type : null
+    if (kind === 'vente') out.set(op.ref, { type: 'encaissement_client', nature: 'sans_objet', strong: true })
+    else if (kind && PURCHASE_TYPES.includes(kind)) out.set(op.ref, { type: 'paiement_fournisseur', nature: 'sans_objet', strong: true })
+  }
+  return out
 }
 
 /** Whether an operation carries what a kind of entry needs. */
@@ -121,6 +157,7 @@ export function hasWhatTypeNeeds(type: OpType, op: ParsedOperation): boolean {
     case 'achat_immobilisation': case 'achat_stock': case 'achat_service': case 'vente':
       return Boolean(op.amounts.ht || op.amounts.ttc)
     case 'encaissement_client': case 'paiement_fournisseur': case 'frais_bancaires':
+    case 'apport_capital': case 'emprunt_obtenu': case 'virement_interne': case 'reglement_etat_social':
       return Boolean(op.amounts.main)
     case 'remboursement_emprunt':
       return Boolean(op.amounts.capital || op.amounts.main)
@@ -142,11 +179,12 @@ const CONFIDENT = 0.75
  * where the rules found nothing — an unrecognised operation (if the operation carries what the model's kind needs), or a
  * purchase whose category the rules could only default. A recognised operation is never overturned silently.
  */
-export function mergeClassification(op: ParsedOperation, rules: { type: OpType; nature: Nature }, model: ModelOpinion | null): Classified {
+export function mergeClassification(op: ParsedOperation, rules: RuleOpinion, model: ModelOpinion | null): Classified {
   if (!model || !model.type) return { op, type: rules.type, nature: rules.nature, rules, model: model ? { ...model } : null, agreed: null }
   const text = fold(`${op.title}\n${op.text}`)
   let type = rules.type
-  if (rules.type === 'autre' && model.type !== 'autre' && (model.typeProbability ?? 0) >= CONFIDENT && hasWhatTypeNeeds(model.type, op)) type = model.type
+  const unsure = rules.type === 'autre' || rules.strong === false
+  if (unsure && model.type !== 'autre' && (model.typeProbability ?? 0) >= CONFIDENT && hasWhatTypeNeeds(model.type, op)) type = model.type
   const named = type === rules.type ? natureMatch(type, text) : null
   let nature: Nature = type === rules.type ? rules.nature : natureOf(type, text)
   if (!named && model.nature && natureFits(type, model.nature) && (model.natureProbability ?? 0) >= CONFIDENT) nature = model.nature

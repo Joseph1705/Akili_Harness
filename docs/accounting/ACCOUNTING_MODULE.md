@@ -11,6 +11,7 @@ Version 0.6.0 · Option B de `compta.md` (agent comptable spécialisé, branché
 | Lecteur du dossier | lit montants, devises, taux, pourcentages, dates, pièces, tiers, tableaux | `accounting/parse.ts` |
 | Règles de classement | nature de chaque opération et de chaque achat, par mots-clés | `accounting/classify.ts` |
 | Modèle de décision | second avis typé (choix + probabilité), jamais un montant | `accounting/decider.ts` |
+| Modèle de lecture | relit le texte quand le code n'a pas tout trouvé ; chaque valeur vérifiée dans le texte | `accounting/reader.ts` |
 | Moteur de partie double | une écriture équilibrée par modèle d'opération, en centimes entiers | `accounting/engine.ts` |
 | Moteur des livres | journaux, grand livre, balance, TVA, stocks, immobilisations, paie, états, contrôles | `accounting/ledger.ts` |
 | Rapport | tableaux et rapport de gestion à partir des chiffres, par règles | `accounting/report.ts` |
@@ -58,6 +59,17 @@ suite) ; Accounting Knowledge Base = `acc_accounts`, `chart.ts`, `OHADA_KNOWLEDG
 6. `buildBooks` puis `saveBatch` (même texte renvoyé : propositions non validées remplacées ; s'il existe déjà des
    écritures validées pour ce texte, les nouvelles restent en attente) puis `buildReport`.
 
+## Formats lus et modèle de lecture (0.7.0)
+
+Le code reconnaît : « Opération N — … », un tableau (Date / Pièce / Libellé / Montant), une opération par ligne datée,
+sinon un bloc unique ; une balance d'ouverture en « PARTIE », en liste (« - Caisse : 5 000 000 ») ou en tableau sous
+« Situation au… / Soldes au… » ; les cours en tableau, en phrase (« 1 USD = 2 900 CDF le 15/04/2026 ») ou sur une
+ligne. Le modèle de lecture (`AKILI_OPENROUTER_MODEL_HEAVY`) n'est appelé que si `readerReason` trouve une raison
+(récit à découper, date ou montant manquants, tableau illisible, ouverture ou taux introuvables). Sa réponse passe par
+`checkedReading` (toute valeur absente du texte est rejetée et listée) puis `mergeReadings` (la lecture du code
+l'emporte ; le modèle comble les vides ; une pièce qui est la facture réglée ou celle d'une autre opération est
+écartée). Quand le modèle découpe un récit, le code relit chaque passage recopié mot pour mot.
+
 ## Modèles d'écritures
 
 | Type | Écritures | Comptes par défaut |
@@ -72,6 +84,10 @@ suite) ; Accounting Knowledge Base = `acc_accounts`, `chart.ts`, `OHADA_KNOWLEDG
 | `paie` | OD salaires (D brut ; C retenue, cotisations salariales, net) ; OD charges patronales ; BQ paiement du net | 661, 447, 431, 422, 664 |
 | `inventaire` (intermittent) | OD : annulation du stock initial (D 6033 / C 33x) ; constatation du stock final (D 33x / C 6033) | 331, 332, 333, 311 ; 6033, 6031 |
 | `amortissements` | OD : D dotation, C amortissement par bien ; linéaire, mois complet, prorata si mise en service en cours de mois | 681 ; 2845, 2841, 2844 |
+| `apport_capital` | BQ/CA : D trésorerie, C capital | 101 |
+| `emprunt_obtenu` | BQ : D banque, C emprunt | 162 |
+| `virement_interne` | BQ + CA par 585 Virements de fonds (retrait ou dépôt) | 585 |
+| `reglement_etat_social` | BQ : D dette (TVA due 4441, CNSS 431, IPR 447, salaires 422, impôt 441/442), C banque | 4441, 431, 447 |
 | `autre` | compte d'attente 471 si le sens est clair, sinon aucune écriture | 471 |
 | liquidation TVA | OD : D TVA collectée, C TVA déductible, solde en 4441 (due) ou 4449 (crédit) | 443x, 445x, 4441, 4449 |
 

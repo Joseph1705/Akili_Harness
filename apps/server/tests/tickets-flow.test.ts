@@ -355,3 +355,75 @@ describe('health screen of a company', () => {
     expect(h.jobs).toBeUndefined()
   })
 })
+
+describe('invoices proposed from the context of any message (AI)', () => {
+  const AI = { enabled: true, mode: 'external', use_for_extraction: true, use_for_chat: true, monthly_token_limit: null }
+  const REPAIR = 'Intervention chez Hôtel Lac SA le 12/12/2026 : réparation du groupe électrogène, technicien Mbuyi, 3 heures de main d\'œuvre à 45 USD, 1 filtre à 120 USD, plus le déplacement à Lubumbashi.'
+
+  it('proposes an invoice with columns fitting the work; prices only from the message; one click creates the draft', async () => {
+    const fake = await startFakeOpenAi(); closers.push(fake.close)
+    const { wa, o } = await linked({ OPENROUTER_API_KEY: 'sk-or-v1-test-key-0000000000', OPENROUTER_BASE_URL: fake.url, AKILI_OPENROUTER_MODEL_HEAVY: 'nvidia/nemotron-3.5-super-vl:free' })
+    await o.call('PUT', '/api/ai/settings', AI)
+    await o.call('POST', '/api/orgs/current/consents', { type: 'external_model', granted: true })
+    fake.chat = () => ({ content: JSON.stringify({
+      classification: 'job', suspicious_instructions: false, tickets: [],
+      invoice: {
+        client: 'Hôtel Lac SA', currency: 'USD', reference: null, date: '2026-12-12', notes: null,
+        columns: ['Technicien', 'Lieu', 'Désignation'],
+        lines: [
+          { description: "Main d'œuvre — réparation du groupe électrogène", quantity: '3', unit: 'heure', unit_price: '45', values: { Technicien: 'Mbuyi' } },
+          { description: 'Filtre', quantity: '1', unit: 'pièce', unit_price: '120', values: {} },
+          // 80 USD is not in the message: the price stays blank. "Kinshasa" is not either: the value is dropped.
+          { description: 'Déplacement', quantity: '1', unit: null, unit_price: '80', values: { Lieu: 'Lubumbashi', Technicien: 'Kinshasa' } },
+        ],
+      },
+    }) })
+    wa.receive(REPAIR)
+    wa.receive('Merci beaucoup, à demain')
+    await messagesStored(2)
+    await drainJobs(t!.app)
+    expect(fake.requests).toHaveLength(1)
+
+    const { proposals } = (await o.call('GET', '/api/tickets/proposals')).json()
+    expect(proposals).toHaveLength(1)
+    const p = proposals[0]
+    expect(p).toMatchObject({ client_name: 'Hôtel Lac SA', currency: 'USD', columns: ['Technicien', 'Lieu'], status: 'proposed' })
+    expect(p.lines.map((l: { unit_price: string | null; values: Record<string, string> }) => [l.unit_price, l.values])).toEqual([
+      ['45.00', { Technicien: 'Mbuyi' }], ['120.00', {}], [null, { Lieu: 'Lubumbashi' }],
+    ])
+
+    const body = (price: string) => ({
+      client: { name: 'Hôtel Lac SA', vat_applicable: true }, currency: 'USD', vat_rate_bp: 1600, issue_date: '2026-12-12', due_date: '2027-01-11', columns: p.columns,
+      lines: p.lines.map((l: { description: string; quantity: string; unit: string | null; unit_price: string | null; values: Record<string, string> }) => ({ description: l.description, quantity: l.quantity, unit: l.unit, unit_price: l.unit_price ?? price, values: l.values })),
+    })
+    const blank = await o.call('POST', `/api/tickets/proposals/${p.id}/invoice`, { ...body(''), lines: body('').lines }, key())
+    expect(blank.statusCode).toBe(400)
+    const before = (await o.call('GET', '/api/credits')).json().balance
+    const made = await o.call('POST', `/api/tickets/proposals/${p.id}/invoice`, body('80'), key())
+    expect(made.statusCode, made.body).toBe(200)
+    const invoice = (await o.call('GET', `/api/invoices/${made.json().invoice.id}`)).json().invoice
+    expect(invoice).toMatchObject({ source: 'message', status: 'draft', currency: 'USD', subtotal_cents: 33_500, vat_cents: 5_360, total_cents: 38_860, line_columns: ['Technicien', 'Lieu'] })
+    expect(invoice.lines[0].extra).toEqual({ Technicien: 'Mbuyi' })
+    expect((await o.call('GET', '/api/credits')).json().balance).toBe(before - 1)
+    expect((await o.call('GET', `/api/invoices/${invoice.id}/pdf`)).statusCode).toBe(200)
+    expect((await o.call('GET', '/api/tickets/proposals')).json().proposals).toEqual([])
+    // Created once: the same proposal cannot become a second invoice.
+    expect((await o.call('POST', `/api/tickets/proposals/${p.id}/invoice`, body('80'), key())).statusCode).toBe(409)
+  })
+})
+
+describe('loads without a contract become an invoice proposal too', () => {
+  it('builds the proposal from the tickets when the message names no known contract (prices left for a person)', async () => {
+    const { wa, o } = await linked()
+    // Without AI the patterns read one ticket per paragraph.
+    wa.receive('Livraison du 15/12/2026 : camion T80 32,5 tonnes ticket TK501.\n\nCamion T81 30 tonnes ticket TK502, le 15/12/2026.')
+    await messagesStored(1)
+    await drainJobs(t!.app)
+    const { proposals } = (await o.call('GET', '/api/tickets/proposals')).json()
+    expect(proposals).toHaveLength(1)
+    expect(proposals[0].columns).toEqual(['Camion', 'Ticket', 'Date'])
+    expect(proposals[0].lines.map((l: { quantity: string; unit: string; unit_price: string | null; values: Record<string, string> }) => [l.quantity, l.unit, l.unit_price, l.values.Camion, l.values.Ticket])).toEqual([
+      ['32.5', 't', null, 'T80', 'TK501'], ['30', 't', null, 'T81', 'TK502'],
+    ])
+  })
+})

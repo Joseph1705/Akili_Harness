@@ -69,6 +69,9 @@ export function openAiCompatibleProvider(id: ProviderId, ep: Endpoint, external:
         max_tokens: req.maxTokens,
         ...(req.tools?.length ? { tools: req.tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } })) } : {}),
         ...(req.jsonSchema ? { response_format: { type: 'json_object' } } : {}),
+        // OpenRouter: a quick task (extraction, reading) asks reasoning models not to "think" first — much faster, and the
+        // answer is not cut short by reasoning tokens. Ignored by models without reasoning.
+        ...(id === 'openrouter' && req.effort === 'low' ? { reasoning: { enabled: false } } : {}),
       })
       const choice = (body.choices as Array<Record<string, unknown>> | undefined)?.[0]
       const message = choice?.message as { content?: string | null; tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }> } | undefined

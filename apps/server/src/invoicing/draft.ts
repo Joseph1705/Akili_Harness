@@ -13,6 +13,8 @@ export interface Check { id: string; status: CheckStatus; title: string; note: s
 
 export interface InvoiceLine {
   code: string; label: string; unit: string; qty: string; qty_milli: number; unit_cents: number; amount_cents: number
+  /** Values of the invoice's own columns (line_columns), e.g. { Camion: 'T80', Ticket: 'TK100' }. */
+  extra?: Record<string, string>
 }
 
 export interface OrgTaxProfile { nif: string | null; rccm: string | null; vat_status: 'yes' | 'no' | 'unknown' }

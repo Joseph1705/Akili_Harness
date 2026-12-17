@@ -59,7 +59,9 @@ export async function idempotent<T>(db: Db, orgId: string, request: FastifyReque
 
 export interface NewInvoice {
   orgId: string
-  source: 'document' | 'manual'
+  source: 'document' | 'manual' | 'message'
+  /** The invoice's own columns (values in each line's `extra`). */
+  columns?: string[]
   clientId: string
   built: BuiltInvoice
   currency: string
@@ -79,11 +81,11 @@ export async function insertDraft(tx: Db, n: NewInvoice): Promise<{ id: string; 
   const id = randomUUID()
   const number = await nextNumber(tx, n.orgId, Number(n.issueDate.slice(0, 4)), 'P')
   await tx.run(`INSERT INTO invoices (id, org_id, document_id, agent_id, client_id, contract_id, number, status, source, currency, lines,
-    subtotal_cents, discount_cents, vat_rate_bp, vat_cents, total_cents, issue_date, due_date, po_number, reference, period, notes, checks, created_by)
-    VALUES (?, ?, ?, ?, ?, NULL, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    subtotal_cents, discount_cents, vat_rate_bp, vat_cents, total_cents, issue_date, due_date, po_number, reference, period, notes, checks, created_by, line_columns)
+    VALUES (?, ?, ?, ?, ?, NULL, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   id, n.orgId, n.documentId ?? null, n.agentId ?? null, n.clientId, number, n.source, n.currency, JSON.stringify(n.built.lines),
   n.built.subtotalCents, n.built.discountCents, n.built.vatRateBp, n.built.vatCents, n.built.totalCents, n.issueDate, n.dueDate,
-  n.poNumber || null, n.reference || null, n.period || null, n.notes || null, JSON.stringify(n.built.checks), n.createdBy)
+  n.poNumber || null, n.reference || null, n.period || null, n.notes || null, JSON.stringify(n.built.checks), n.createdBy, JSON.stringify(n.columns ?? []))
   return { id, number }
 }
 

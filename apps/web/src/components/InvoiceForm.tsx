@@ -6,7 +6,7 @@ import { useMemo } from 'react'
 import { money } from '../api'
 import { Icon } from '../icons'
 
-export interface LineInput { description: string; quantity: string; unit?: string | null; unit_price: string }
+export interface LineInput { description: string; quantity: string; unit?: string | null; unit_price: string; values?: Record<string, string> }
 export interface NewClient { name: string; address?: string | null; nif?: string | null; rccm?: string | null; email?: string | null; vat_applicable: boolean }
 export interface InvoiceInput {
   client: { id: string } | NewClient
@@ -20,6 +20,8 @@ export interface InvoiceInput {
   vat_rate_bp: number
   discount?: { type: 'amount' | 'percent'; value: string } | null
   notes?: string | null
+  /** The invoice's own columns (Camion, Ticket, Technicien…), values in each line. */
+  columns?: string[]
 }
 export interface ClientOption { id: string; name: string; nif: string | null; vat_applicable: boolean }
 export interface Check { id: string; status: 'ok' | 'warning' | 'error' | 'info'; title: string; note: string }
@@ -161,6 +163,7 @@ export function toPayload(v: InvoiceInput): InvoiceInput {
     reference: nn(v.reference), po_number: nn(v.po_number), period: nn(v.period), notes: nn(v.notes),
     lines: v.lines.filter(l => l.description.trim() || l.unit_price.trim()).map(l => ({
       description: l.description.trim(), quantity: l.quantity.trim().replace(',', '.'), unit: nn(l.unit), unit_price: l.unit_price.trim().replace(/\s/g, '').replace(',', '.'),
+      ...(l.values && Object.keys(l.values).length ? { values: l.values } : {}),
     })),
     discount: v.discount && v.discount.value.trim() ? { type: v.discount.type, value: v.discount.value.trim().replace(',', '.') } : null,
   }

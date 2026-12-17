@@ -92,6 +92,9 @@ function settlementsOf(text: string): ParsedOperation['settlements'] {
     if (/(?:paye|regle|reglee|payee)s?\s+(?:integralement\s+)?(?:en especes|par caisse|au comptant en especes)|\ben especes\b/.test(t)) return [{ mode: 'caisse', bp: 10_000 }]
     if (/(?:paye|regle|reglee|payee)s?\s+(?:integralement\s+)?(?:par banque|par virement|par cheque)/.test(t)) return [{ mode: 'banque', bp: 10_000 }]
     if (/a credit|credit fournisseur|credit client|payable/.test(t)) return [{ mode: 'credit', bp: 10_000 }]
+    // "…, par virement." / "…, par chèque." with no verb: paid in full that way.
+    if (/\bpar (virement|cheque|banque|carte)\b/.test(t)) return [{ mode: 'banque', bp: 10_000 }]
+    if (/\bau comptant\b/.test(t)) return [{ mode: 'caisse', bp: 10_000 }]
     return []
   }
   const used = out.reduce((s, x) => s + x.bp, 0)
@@ -101,7 +104,7 @@ function settlementsOf(text: string): ParsedOperation['settlements'] {
 
 function meansOf(text: string): Means | null {
   const t = fold(text)
-  if (/virement|cheque|par banque|en banque|bancaire|releve/.test(t)) return 'banque'
+  if (/virement|cheque|par banque|en banque|a la banque|bancaire|releve/.test(t)) return 'banque'
   // Word boundaries: "encaissement" is not "caisse".
   if (/\bespeces\b|\bcaisse\b/.test(t)) return 'caisse'
   return null
@@ -120,13 +123,13 @@ function cells(line: string): string[] {
   return single ? [single[1]!.trim(), single[2]!] : [line.trim()]
 }
 
-function parseOperation(ref: string, title: string, body: string, ctx: { year: number | null; currency: string }): ParsedOperation {
+export function parseOperation(ref: string, title: string, body: string, ctx: { year: number | null; currency: string }): ParsedOperation {
   const text = `${title}\n${body}`.trim()
   const t = fold(text)
   const date = parseFrenchDate(title, ctx.year) ?? parseFrenchDate(body, ctx.year)
-  const ownPiece = text.match(/\b(?:facture|pi[èe]ce|re[çc]u|note de frais|bon)(?:\s+(?:client|fournisseur|n°|no))*\s+([A-Z]{1,8}(?:-[A-Z0-9]+)+|[A-Z]{1,8}\d[\w-]*)\s*:/i)
+  const ownPiece = text.match(/\b(?:facture|pi[èe]ce|re[çc]u|note de frais|bon|ticket de caisse)(?:\s+(?:client|fournisseur|de vente|d'achat|d’achat|n°|no))*\s+([A-Z]{1,8}(?:-[A-Z0-9]+)+|[A-Z]{1,8}\d[\w-]*)\s*:/i)
   const refInvoice = text.match(/\b(?:sur|de|r[èe]gle(?:ment)?(?:\s+de)?)\s+la\s+facture\s+([A-Z]{1,8}(?:-[A-Z0-9]+)+)/i)
-  const loosePiece = ownPiece ? null : text.match(/\bfacture(?:\s+(?:client|fournisseur))?\s+(?:n°\s*)?([A-Z]{1,8}(?:-[A-Z0-9]+)+)/i)
+  const loosePiece = ownPiece ? null : text.match(/\bfacture(?:\s+(?:client|fournisseur|de vente|d'achat|d’achat))?\s+(?:n°\s*)?([A-Z]{1,8}(?:-[A-Z0-9]+)+)/i)
   const piece = ownPiece?.[1] ?? (loosePiece && loosePiece[1] !== refInvoice?.[1] ? loosePiece[1]! : null)
 
   const amounts: ParsedOperation['amounts'] = {}
@@ -193,8 +196,8 @@ function parseOperation(ref: string, title: string, body: string, ctx: { year: n
 
   if (/inventaire|stock\s+final/i.test(t)) {
     const rows: Array<{ label: string; cents: number }> = []
-    for (const line of body.split('\n')) {
-      const c = cells(line).filter(Boolean)
+    for (const line of text.split('\n')) {
+      const c = cells(line.replace(/^\s*[*•-]\s+/, '')).filter(Boolean)
       if (c.length < 2 || /^total$/i.test(c[0]!) || /^(d[ée]signation|article)/i.test(c[0]!)) continue
       const amount = c[1]!.replace(new RegExp(`\\s*(${CUR})\\.?$`, 'i'), '')
       const cents = parseAmount(amount)
@@ -228,7 +231,8 @@ function readOpening(body: string, warnings: string[]): Pick<ParsedDossier, 'ope
   const out: Pick<ParsedDossier, 'opening' | 'openingTotal' | 'assets' | 'stocks'> = { opening: [], openingTotal: null, assets: [], stocks: [] }
   let part: 'balance' | 'assets' | 'stocks' | 'other' = 'balance'
   for (const raw of body.split('\n')) {
-    const line = raw.replace(/\s+$/, '')
+    // List bullets ("- Caisse : 5 000 000") are not part of the label.
+    const line = raw.replace(/\s+$/, '').replace(/^\s*[*•-]\s+/, '')
     if (!line.trim()) continue
     if (/d[ée]tail\s+des\s+immobilisations/i.test(line)) { part = 'assets'; continue }
     if (/d[ée]tail\s+des\s+stocks/i.test(line)) { part = 'stocks'; continue }
@@ -278,44 +282,141 @@ function readOpening(body: string, warnings: string[]): Pick<ParsedDossier, 'ope
 function readRates(text: string): ParsedDossier['rates'] {
   const currency = text.match(new RegExp(`1\\s+(${CUR})\\s+en\\s+CDF`, 'i'))?.[1]?.toUpperCase() ?? 'USD'
   const out: ParsedDossier['rates'] = []
-  for (const m of text.matchAll(new RegExp(`^\\s*(\\d{1,2}\\/\\d{1,2}\\/\\d{4})\\s+(${NUM})\\s*$`, 'gm'))) {
-    const date = parseFrenchDate(m[1]!, null)
-    const rateMicro = parseRate(m[2]!)
-    if (date && rateMicro) out.push({ date, currency, rateMicro })
+  const add = (dateText: string, rateText: string, cur = currency) => {
+    const date = parseFrenchDate(dateText, null)
+    const rateMicro = parseRate(rateText)
+    if (date && rateMicro && !out.some(r => r.date === date && r.currency === cur)) out.push({ date, currency: cur, rateMicro })
   }
-  return out
+  // A table: "01/03/2026	2 850".
+  for (const m of text.matchAll(new RegExp(`^\\s*(\\d{1,2}\\/\\d{1,2}\\/\\d{4})\\s+(${NUM})\\s*$`, 'gm'))) add(m[1]!, m[2]!)
+  // A sentence: "1 USD = 2 900 CDF le 15/04/2026".
+  for (const m of text.matchAll(new RegExp(`1\\s*(${CUR})\\s*=\\s*(${NUM})\\s*CDF\\s*(?:le|au|du)?\\s*(\\d{1,2}\\/\\d{1,2}\\/\\d{4})`, 'gi'))) add(m[3]!, m[2]!, m[1]!.toUpperCase())
+  // One line of rates: "Cours USD/CDF : 05/05/2026 : 2 920 ; 12/05/2026 : 2 925".
+  for (const line of text.split('\n')) {
+    if (!/\b(cours|taux)\b/i.test(line)) continue
+    const cur = line.match(new RegExp(`\\b(${CUR})\\b`, 'i'))?.[1]?.toUpperCase()
+    for (const m of line.matchAll(new RegExp(`(\\d{1,2}\\/\\d{1,2}\\/\\d{4})\\s*[:=]\\s*(${NUM})`, 'g'))) add(m[1]!, m[2]!, cur && cur !== 'CDF' ? cur : currency)
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date))
+}
+
+/** Where the operations are, and how they are written. */
+interface OpsLayout { start: number; structure: 'headers' | 'table' | 'dated' | 'single'; build: (ctx: { year: number | null; currency: string }) => ParsedOperation[] }
+
+const DATE_LEAD = new RegExp(`^\\s*(?:[*•-]\\s*)?(?:le\\s+)?(\\d{1,2}\\/\\d{1,2}\\/\\d{4}|\\d{1,2}(?:er)?\\s+(?:${MONTH_RE})(?:\\s+\\d{4})?)\\s*(?:[—–:,-]+)\\s*(.+)$`, 'i')
+
+function findOperations(text: string): OpsLayout {
+  // 1. "Opération 3 — 5 mars : …" headings.
+  const heads = [...text.matchAll(/^Op[ée]ration\s+(\d+)\s*[—–:-]+\s*(.*)$/gim)]
+  if (heads.length) {
+    return {
+      start: heads[0]!.index!, structure: 'headers',
+      build: ctx => heads.map((h, i) => parseOperation(h[1]!, h[2]!, text.slice(h.index! + h[0].length, i + 1 < heads.length ? heads[i + 1]!.index : text.length).replace(/⸻/g, '').replace(/^PARTIE\s+[A-Z][\s\S]*$/m, ''), ctx)),
+    }
+  }
+  // 2. A table of operations: a header row with a date column and a description column.
+  const lines = text.split('\n')
+  let offset = 0
+  for (let i = 0; i < lines.length; offset += lines[i]!.length + 1, i++) {
+    const line = lines[i]!
+    if (!line.includes('\t')) continue
+    const head = line.split('\t').map(c => fold(c.trim()))
+    const col = (re: RegExp) => head.findIndex(c => re.test(c))
+    const date = col(/^date/)
+    const label = col(/libelle|operation|description|designation|objet|nature/)
+    if (date < 0 || label < 0) continue
+    const piece = col(/piece|^ref|justificatif|facture/)
+    const ref = col(/^(n°|no|n|#|num)/)
+    const rows: string[][] = []
+    for (let j = i + 1; j < lines.length && lines[j]!.includes('\t'); j++) rows.push(lines[j]!.split('\t').map(c => c.trim()))
+    if (!rows.length) continue
+    const others = head.map((_, k) => k).filter(k => ![date, label, piece, ref].includes(k))
+    return {
+      start: offset, structure: 'table',
+      build: ctx => rows.map((r, k) => {
+        const op = parseOperation(ref >= 0 && r[ref] ? r[ref]!.replace(/\D/g, '') || String(k + 1) : String(k + 1), r[label] ?? '', others.map(o => r[o] ?? '').filter(Boolean).join('\n'), ctx)
+        const d = r[date] ? parseFrenchDate(r[date]!, ctx.year) : null
+        if (d) { op.date = d; op.missing = op.missing.filter(m => m !== 'date') }
+        if (piece >= 0 && r[piece]) op.piece = r[piece]!
+        return op
+      }),
+    }
+  }
+  // 3. One dated line per operation ("02/04/2026 — Achat de …"), at least two of them.
+  const dated: Array<{ index: number; date: string; rest: string }> = []
+  offset = 0
+  for (const line of lines) {
+    const m = line.match(DATE_LEAD)
+    if (m && /\d/.test(m[2]!.replace(/\d{1,2}\/\d{1,2}\/\d{4}/g, ''))) dated.push({ index: offset, date: m[1]!, rest: m[2]!.trim() })
+    offset += line.length + 1
+  }
+  if (dated.length >= 2) {
+    return {
+      start: dated[0]!.index, structure: 'dated',
+      build: ctx => dated.map((d, k) => {
+        const op = parseOperation(String(k + 1), d.rest, '', ctx)
+        const date = parseFrenchDate(d.date, ctx.year)
+        if (date) { op.date = date; op.missing = op.missing.filter(m => m !== 'date') }
+        return op
+      }),
+    }
+  }
+  // 4. The whole text is one operation.
+  return { start: -1, structure: 'single', build: ctx => [parseOperation('1', text.split(/[.\n]/)[0]!.slice(0, 120), text, ctx)] }
+}
+
+const LEGAL_WORD = /\b(SARLU|SARL|SASU|SAS|SA|LTD|SPRL|SNC|GIE|ASBL)\b/i
+
+/** "DOSSIER COMPTABLE — X", or the segment of the title line that carries a legal form ("CAS PRATIQUE — X SARL (Kinshasa)"). */
+function companyOf(text: string): string | null {
+  const explicit = text.match(/DOSSIER\s+COMPTABLE\s*[—–-]+\s*(.+)/i)?.[1]?.trim()
+  if (explicit) return explicit
+  const title = text.split('\n').map(l => l.trim()).find(Boolean)
+  if (!title) return null
+  const segment = title.split(/\s+[—–-]+\s+/).find(s => LEGAL_WORD.test(s))
+  return segment ? segment.replace(/\s*\([^)]*\)\s*$/, '').trim() : null
+}
+
+/** An opening balance without "PARTIE" headings: "Situation au 31 mars 2026 :", "Soldes au 30 avril 2026 (CDF) :". */
+function openingBlock(preamble: string): string | null {
+  const lines = preamble.split('\n')
+  const start = lines.findIndex(l => /^\s*(situation|soldes?|balance|bilan)\b[^\n]*(\bau\b|ouverture|initia)/i.test(l))
+  if (start < 0) return null
+  const body: string[] = []
+  for (const line of lines.slice(start + 1)) {
+    if (/^\s*(taux|cours|op[ée]rations?|travail|p[ée]riode|tva)\b/i.test(line)) break
+    body.push(line)
+  }
+  return body.join('\n')
 }
 
 export function parseDossier(input: string): ParsedDossier {
-  const text = input.replace(/\r\n?/g, '\n').replace(/\*\*/g, '').replace(/ /g, ' ')
+  const text = input.replace(/\r\n?/g, '\n').replace(/\*\*/g, '').replace(/\u00a0/g, ' ')
   const warnings: string[] = []
-  const firstOp = text.search(/^Op[ée]ration\s+\d+\s*[—–:-]/im)
-  const preamble = firstOp >= 0 ? text.slice(0, firstOp) : text
+  const sections = sectionsOf(text)
+  const opsSection = sections.find(s => /op[ée]rations/i.test(s.title))
+  const layout = findOperations(opsSection?.body ?? text)
+  const preamble = opsSection ? text.slice(0, text.indexOf(opsSection.body)) : layout.start >= 0 ? text.slice(0, layout.start) : text
 
-  const company = text.match(/DOSSIER\s+COMPTABLE\s*[—–-]+\s*(.+)/i)?.[1]?.trim() ?? null
-  const periodMatch = preamble.match(new RegExp(`(?:mois\\s+de|p[ée]riode\\s*:?)\\s*(${MONTH_RE})\\s+(\\d{4})`, 'i'))
+  const company = companyOf(text)
+  const periodMatch = preamble.match(new RegExp(`(?:mois\\s+de|p[ée]riode\\s*:?|comptabilit[ée]\\s+(?:du\\s+mois\\s+)?de|exercice\\s+de)\\s*(${MONTH_RE})\\s+(\\d{4})`, 'i'))
   const period = periodMatch ? { year: Number(periodMatch[2]), month: MONTHS[fold(periodMatch[1]!)]! } : null
-  const currency = preamble.match(new RegExp(`(?:monnaie\\s+de\\s+tenue(?:\\s+des\\s+comptes)?|devise\\s+comptable)\\s*:\\s*(${CUR})`, 'i'))?.[1]?.toUpperCase() ?? 'CDF'
-  const vat = firstOp >= 0 ? preamble.match(new RegExp(`TVA\\s+(?:normale|de\\s+r[ée]f[ée]rence)?\\s*(?:est\\s+de|:)\\s*(${NUM})\\s*%`, 'i')) : null
+  const currency = preamble.match(new RegExp(`(?:monnaie\\s+de\\s+tenue(?:\\s+des\\s+comptes)?|devise\\s+(?:comptable|de\\s+tenue))\\s*:\\s*(${CUR})`, 'i'))?.[1]?.toUpperCase() ?? 'CDF'
+  const vat = layout.structure !== 'single'
+    ? preamble.match(new RegExp(`TVA\\s+(?:normale|de\\s+r[ée]f[ée]rence)?\\s*(?:est\\s+de|:)\\s*(${NUM})\\s*%`, 'i')) ?? preamble.match(new RegExp(`TVA[^\\n.]{0,40}?taux\\s+de\\s+(${NUM})\\s*%`, 'i'))
+    : null
   const inventoryMethod = /inventaire\s+intermittent/i.test(text) ? 'intermittent' : /inventaire\s+permanent/i.test(text) ? 'permanent' : null
 
-  const sections = sectionsOf(text)
   const openingSection = sections.find(s => /balance\s+d.ouverture|situation\s+d.ouverture|bilan\s+d.ouverture/i.test(s.title))
-  const opening = openingSection ? readOpening(openingSection.body, warnings) : { opening: [], openingTotal: null, assets: [], stocks: [] }
+  const block = openingSection?.body ?? openingBlock(preamble)
+  const opening = block ? readOpening(block, warnings) : { opening: [], openingTotal: null, assets: [], stocks: [] }
   const ratesSection = sections.find(s => /taux\s+de\s+change|cours/i.test(s.title))
   const rates = readRates(ratesSection?.body ?? preamble)
 
-  const opsSection = sections.find(s => /op[ée]rations/i.test(s.title))
-  const opsText = opsSection?.body ?? (firstOp >= 0 ? text.slice(firstOp) : text)
   const year = period?.year ?? (rates[0] ? Number(rates[0].date.slice(0, 4)) : null)
-  const ctx = { year, currency }
-  const heads = [...opsText.matchAll(/^Op[ée]ration\s+(\d+)\s*[—–:-]+\s*(.*)$/gim)]
-  const operations = heads.length
-    ? heads.map((h, i) => parseOperation(h[1]!, h[2]!, opsText.slice(h.index! + h[0].length, i + 1 < heads.length ? heads[i + 1]!.index : opsText.length).replace(/⸻/g, ''), ctx))
-    : [parseOperation('1', text.split(/[.\n]/)[0]!.slice(0, 120), text, ctx)]
-
+  const operations = layout.build({ year, currency })
   return {
     company, period, currency, vatBp: vat ? parsePercent(vat[1]!) : null, inventoryMethod,
-    ...opening, rates, operations, warnings,
+    ...opening, rates, operations, warnings, structure: layout.structure,
   }
 }

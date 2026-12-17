@@ -19,7 +19,9 @@ import { clientById, contractById, type Client, type Contract } from '../invoici
 import { formatMoney, formatQty, parseQty } from '../invoicing/compute.js'
 import { buildDraft, type Draft, type OrgTaxProfile } from '../invoicing/draft.js'
 import { nextNumber } from '../invoicing/numbering.js'
-import { idempotent } from '../invoicing/store.js'
+import { idempotent, insertDraft } from '../invoicing/store.js'
+import { buildInvoice, InvoiceInput } from '../invoicing/build.js'
+import { resolveClient } from '../invoicing/routes.js'
 import { settleTicket } from './evaluate.js'
 import { decimal } from './parse.js'
 
@@ -95,6 +97,60 @@ const Fields = z.object({
 }).strict()
 
 export async function ticketRoutes(app: FastifyInstance): Promise<void> {
+  // ── Invoices proposed by the model from the context of a message (any billable work) ──────────────────────────
+  app.get('/proposals', async (request) => {
+    const org = orgOf(request)
+    const { status } = z.object({ status: z.enum(['proposed', 'invoiced', 'dismissed']).default('proposed') }).parse(request.query)
+    const proposals = await app.deps.db.all(`SELECT p.id, p.channel, p.client_name, p.client_id, c.name AS client_matched, p.currency, p.reference,
+      to_char(p.work_date, 'YYYY-MM-DD') AS work_date, p.columns, p.lines, p.notes, p.status, p.invoice_id, i.number AS invoice_number, p.extraction_method, p.created_at,
+      m.sender, m.sender_name, m.subject, m.body AS message
+      FROM message_invoices p JOIN inbound_messages m ON m.id = p.message_id AND m.org_id = p.org_id
+      LEFT JOIN clients c ON c.id = p.client_id AND c.org_id = p.org_id LEFT JOIN invoices i ON i.id = p.invoice_id AND i.org_id = p.org_id
+      WHERE p.org_id = ? AND p.status = ? ORDER BY p.created_at DESC LIMIT 100`, org.id, status)
+    return { proposals }
+  })
+
+  /** One click: the proposal, completed by a person, becomes a draft invoice (1 credit). Totals by code (rule 6). */
+  app.post('/proposals/:id/invoice', async (request) => {
+    const org = orgOf(request, CAN.operate)
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const input = InvoiceInput.parse(request.body)
+    return idempotent(app.deps.db, org.id, request, async () => {
+      try {
+        return await app.deps.db.tx(async tx => {
+          const p = await tx.get<{ id: string; message_id: string; status: string }>('SELECT id, message_id, status FROM message_invoices WHERE id = ? AND org_id = ? FOR UPDATE', id, org.id)
+          if (!p) throw notFound('Proposition')
+          if (p.status !== 'proposed') throw new HttpError(409, 'not_proposed', 'Cette proposition a déjà été facturée ou écartée.')
+          const client = await resolveClient(tx, org.id, input.client)
+          const built = buildInvoice(input, client, await taxProfile(tx, org.id))
+          const inv = await insertDraft(tx, {
+            orgId: org.id, source: 'message', clientId: client.id, built, currency: input.currency, issueDate: input.issue_date, dueDate: input.due_date,
+            reference: input.reference, poNumber: input.po_number, period: input.period, notes: input.notes, createdBy: request.user!.id, columns: input.columns,
+          })
+          await tx.run("UPDATE message_invoices SET status = 'invoiced', invoice_id = ?, client_id = ?, updated_by = ?, updated_at = now() WHERE id = ? AND org_id = ?", inv.id, client.id, request.user!.id, id, org.id)
+          // The message's tickets, if any, are billed by this invoice: never twice.
+          await tx.run("UPDATE job_tickets SET status = 'invoiced', invoice_id = ?, updated_by = ?, updated_at = now() WHERE org_id = ? AND message_id = ? AND status IN ('needs_info', 'ready')",
+            inv.id, request.user!.id, org.id, p.message_id)
+          await applyCredit(tx, { orgId: org.id, type: 'consumption', amount: -1, operationKey: `message:${id}`, invoiceId: inv.id, actorUserId: request.user!.id })
+          await audit(tx, { orgId: org.id, userId: request.user!.id }, 'invoice.drafted', 'invoice', inv.id, { source: 'message', proposal: id, number: inv.number })
+          return { invoice: { id: inv.id, number: inv.number, total: `${formatMoney(built.totalCents)} ${input.currency}` } }
+        })
+      } catch (error) {
+        if (error instanceof InsufficientCredits) throw new HttpError(402, 'insufficient_credits', `Crédits épuisés (solde : ${error.balance}) : rechargez votre compte pour créer cette facture.`)
+        throw error
+      }
+    })
+  })
+
+  app.post('/proposals/:id/dismiss', async (request) => {
+    const org = orgOf(request, CAN.operate)
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const changed = await app.deps.db.run("UPDATE message_invoices SET status = 'dismissed', updated_by = ?, updated_at = now() WHERE id = ? AND org_id = ? AND status = 'proposed'", request.user!.id, id, org.id)
+    if (!changed) throw notFound('Proposition')
+    await audit(app.deps.db, { orgId: org.id, userId: request.user!.id }, 'tickets.proposal_dismissed', 'message_invoice', id)
+    return { ok: true }
+  })
+
   const { db } = app.deps
   const Id = z.object({ id: z.string().uuid() })
 
@@ -263,6 +319,8 @@ export async function ticketRoutes(app: FastifyInstance): Promise<void> {
 
 /** An invoice made of tickets was rejected: its tickets go back to the queue, ready to be invoiced again. */
 export async function releaseTickets(db: Db, orgId: string, invoiceId: string): Promise<void> {
+  // An invoice made from a message's proposal: the proposal goes back to the queue too.
+  await db.run("UPDATE message_invoices SET status = 'proposed', invoice_id = NULL, updated_at = now() WHERE org_id = ? AND invoice_id = ?", orgId, invoiceId)
   const ids = await db.all<{ id: string }>("UPDATE job_tickets SET status = 'needs_info', invoice_id = NULL, updated_at = now() WHERE org_id = ? AND invoice_id = ? RETURNING id", orgId, invoiceId)
   for (const { id } of ids) await settleTicket(db, orgId, id)
 }

@@ -1004,6 +1004,40 @@ export const MIGRATIONS: Array<{ version: number; name: string; sql: string }> =
   INSERT INTO acc_accounts (org_id, number, label, source, verified) VALUES
   ${REFERENCE_CHART.map(a => `(NULL, ${q(a.number)}, ${q(a.label)}, ${q(CHART_SOURCE)}, false)`).join(',\n  ')};
   `,
+  },  {
+    version: 9,
+    name: 'invoices proposed from the context of a message, with their own columns',
+    sql: `
+  -- Columns chosen for the work billed (Camion, Ticket, Technicien, Heures…): shown on the invoice; values in each line.
+  ALTER TABLE invoices ADD COLUMN line_columns jsonb NOT NULL DEFAULT '[]';
+  ALTER TABLE invoices DROP CONSTRAINT invoices_source_check;
+  ALTER TABLE invoices ADD CONSTRAINT invoices_source_check CHECK (source IN ('report', 'document', 'manual', 'tickets', 'message'));
+
+  -- One proposal per message read by a model. Prices are those written in the message, else blank for a person.
+  CREATE TABLE message_invoices (
+    id uuid PRIMARY KEY,
+    org_id uuid NOT NULL REFERENCES organizations (id),
+    message_id uuid NOT NULL REFERENCES inbound_messages (id),
+    channel text NOT NULL,
+    client_name text,
+    client_id uuid REFERENCES clients (id),
+    currency text CHECK (currency IS NULL OR currency IN ('USD', 'CDF')),
+    reference text,
+    work_date date,
+    columns jsonb NOT NULL DEFAULT '[]',
+    lines jsonb NOT NULL,
+    notes text,
+    status text NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed', 'invoiced', 'dismissed')),
+    invoice_id uuid REFERENCES invoices (id),
+    extraction_method text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_by uuid REFERENCES users (id),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CHECK ((status = 'invoiced') = (invoice_id IS NOT NULL)),
+    UNIQUE (org_id, message_id)
+  );
+  CREATE INDEX message_invoices_org ON message_invoices (org_id, status, created_at DESC);
+  `,
   },
 ]
 

@@ -98,7 +98,13 @@ export function renderInvoicePdf(d: InvoicePdfData): Promise<Buffer> {
     y += 8
     for (const l of d.lines) {
       doc.font('sans').fontSize(9).fillColor(INK).text(l.label, cols.label, y, { width: 240 })
-      const h = Math.max(doc.heightOfString(l.label, { width: 240 }), 12)
+      let h = Math.max(doc.heightOfString(l.label, { width: 240 }), 12)
+      // The invoice's own columns (Camion, Ticket, Technicien…): a small second line under the designation.
+      const extra = Object.entries(l.extra ?? {}).filter(([, v]) => v).map(([k, v]) => `${k} : ${v}`).join(' · ')
+      if (extra) {
+        doc.font('sans').fontSize(7.5).fillColor(MUTED).text(extra, cols.label, y + h + 1, { width: 240 })
+        h += doc.heightOfString(extra, { width: 240 }) + 2
+      }
       doc.font('mono').fontSize(9)
       doc.text(`${formatQty(l.qty_milli)} ${shortUnit(l.unit)}`, cols.qty - 20, y, { width: 70, align: 'right' })
       doc.text(formatMoney(l.unit_cents), cols.unit, y, { width: 80, align: 'right' })

@@ -271,6 +271,8 @@ const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCa
 /** Usual wordings of opening balances and documents, first match wins. Code, not model (rule 6). */
 const LABEL_RULES: Array<[RegExp, string]> = [
   [/\bcaisse\b/, '571'],
+  [/tva due|etat,? tva\b/, '4441'],
+  [/stocks? de marchandises|^marchandises/, '31'],
   [/\b(avances?|acomptes?) (aux |verses? aux )?fournisseurs?|fournisseurs? (debiteurs?|avances?)/, '409'],
   [/fournisseurs? d.?(investissement|immobilisation)/, '481'],
   [/\bfournisseurs?\b/, '401'],

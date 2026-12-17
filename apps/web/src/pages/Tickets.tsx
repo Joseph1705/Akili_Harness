@@ -25,8 +25,8 @@ interface Group {
 interface Queue { counts: Record<string, number>; tickets: Ticket[]; groups: Group[]; contracts: Contract[] }
 interface Message { id: string; channel: 'whatsapp' | 'gmail'; sender: string | null; sender_name: string | null; subject: string | null; body: string; received_at: string; status: string; error: string | null }
 
-type Tab = 'ready' | 'needs_info' | 'duplicate' | 'rejected' | 'invoiced' | 'messages'
-const TABS: Array<[Tab, string]> = [['ready', 'Prêts à facturer'], ['needs_info', 'À compléter'], ['duplicate', 'Doublons'], ['rejected', 'Écartés'], ['invoiced', 'Facturés'], ['messages', 'Messages non retenus']]
+type Tab = 'ready' | 'proposals' | 'needs_info' | 'duplicate' | 'rejected' | 'invoiced' | 'messages'
+const TABS: Array<[Tab, string]> = [['ready', 'Prêts à facturer'], ['proposals', 'Factures proposées (IA)'], ['needs_info', 'À compléter'], ['duplicate', 'Doublons'], ['rejected', 'Écartés'], ['invoiced', 'Facturés'], ['messages', 'Messages non retenus']]
 export const MISSING: Record<string, string> = { ticket: 'n° de ticket', tonnes: 'quantité', contract: 'contrat', rate: 'prestation', truck: 'camion', job: 'job' }
 const BLOCKING = ['ticket', 'tonnes', 'contract', 'rate']
 const CHANNEL: Record<string, string> = { whatsapp: 'WhatsApp', gmail: 'Gmail', manual: 'Saisie' }
@@ -41,12 +41,14 @@ export function Tickets() {
   const [list, setList] = useState<Ticket[] | null>(null)
   const [messages, setMessages] = useState<Message[] | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
+  const [proposals, setProposals] = useState<Proposal[] | null>(null)
 
   const load = useCallback(async () => {
     const all = await api.get<Queue>('/api/tickets')
     setQueue(all)
+    setProposals((await api.get<{ proposals: Proposal[] }>('/api/tickets/proposals')).proposals)
     if (tab === 'messages') setMessages((await api.get<{ messages: Message[] }>('/api/tickets/messages')).messages)
-    else if (tab !== 'ready') setList((await api.get<Queue>(`/api/tickets?status=${tab}`)).tickets)
+    else if (tab !== 'ready' && tab !== 'proposals') setList((await api.get<Queue>(`/api/tickets?status=${tab}`)).tickets)
   }, [tab])
   useEffect(() => { setList(null); setMessages(null); void load().catch(() => undefined) }, [load])
   // New messages arrive while the page is open.
@@ -66,11 +68,12 @@ export function Tickets() {
         <div className="tabs" role="tablist">
           {TABS.map(([k, l]) => (
             <button key={k} role="tab" aria-selected={tab === k} onClick={() => { setTab(k); setEditing(null); window.history.replaceState(null, '', `?onglet=${k}`) }}>
-              {l}{k !== 'messages' && counts[k] ? <span className="count" style={{ marginLeft: 6 }}>{counts[k]}</span> : null}
+              {l}{k === 'proposals' ? (proposals?.length ? <span className="count on" style={{ marginLeft: 6 }}>{proposals.length}</span> : null) : k !== 'messages' && counts[k] ? <span className="count" style={{ marginLeft: 6 }}>{counts[k]}</span> : null}
             </button>
           ))}
         </div>
         {!queue ? <div className="card empty"><span className="spinner" /></div>
+          : tab === 'proposals' ? <Proposals proposals={proposals} operate={operate} reload={load} />
           : tab === 'ready' ? <ReadyGroups queue={queue} operate={operate} editing={editing} setEditing={setEditing} reload={load} />
             : tab === 'messages' ? <Messages messages={messages} operate={operate} onTicket={async () => { setTab('needs_info'); await load() }} />
               : <TicketList tab={tab} tickets={list} contracts={queue.contracts} operate={operate} editing={editing} setEditing={setEditing} reload={load} />}
@@ -342,6 +345,112 @@ function Messages({ messages, operate, onTicket }: { messages: Message[] | null;
             )}
           </div>
         ))}
+      </div>
+    </div>
+  )
+}
+
+// ── Invoices proposed by the AI from the context of a message ───────────────────────────────────────────────────
+interface ProposalLine { description: string; quantity: string | null; unit: string | null; unit_price: string | null; values: Record<string, string> }
+interface Proposal {
+  id: string; channel: string; client_name: string | null; client_id: string | null; client_matched: string | null; currency: 'USD' | 'CDF' | null
+  reference: string | null; work_date: string | null; columns: string[]; lines: ProposalLine[]; notes: string | null; extraction_method: string | null
+  created_at: string; sender: string | null; sender_name: string | null; subject: string | null; message: string
+}
+
+function Proposals({ proposals, operate, reload }: { proposals: Proposal[] | null; operate: boolean; reload: () => Promise<void> }) {
+  const [clients, setClients] = useState<Array<{ id: string; name: string }>>([])
+  useEffect(() => { api.get<{ clients: Array<{ id: string; name: string }> }>('/api/clients').then(r => setClients(r.clients)).catch(() => undefined) }, [])
+  if (!proposals) return <div className="card empty"><span className="spinner" /></div>
+  if (!proposals.length) return (
+    <div className="card empty stack" style={{ gap: 8 }}>
+      <b>Aucune facture proposée.</b>
+      <span className="small">Quand l'IA est activée, un message décrivant un travail facturable (réparation, heures, pièces, livraison…) devient ici une proposition de facture, avec des colonnes adaptées. Les prix non écrits dans le message restent à compléter.</span>
+    </div>
+  )
+  return <div className="stack" style={{ gap: 16 }}>{proposals.map(p => <ProposalCard key={p.id} p={p} clients={clients} operate={operate} reload={reload} />)}</div>
+}
+
+const toCents = (s: string | null) => { const v = Number((s ?? '').replace(/\s/g, '').replace(',', '.')); return Number.isFinite(v) ? Math.round(v * 100) : 0 }
+
+function ProposalCard({ p, clients, operate, reload }: { p: Proposal; clients: Array<{ id: string; name: string }>; operate: boolean; reload: () => Promise<void> }) {
+  const { toast } = useSession()
+  const navigate = useNavigate()
+  const [lines, setLines] = useState(p.lines.map(l => ({ ...l, quantity: l.quantity ?? '', unit_price: l.unit_price ?? '', unit: l.unit ?? '' })))
+  const [clientId, setClientId] = useState(p.client_id ?? '')
+  const [newName, setNewName] = useState(p.client_name ?? '')
+  const [currency, setCurrency] = useState<'USD' | 'CDF'>(p.currency ?? 'USD')
+  const [vat, setVat] = useState(1600)
+  const [busy, setBusy] = useState(false)
+  const [key, setKey] = useState(uuid)
+  const set = (i: number, k: string, v: string) => setLines(ls => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)))
+  const setValue = (i: number, c: string, v: string) => setLines(ls => ls.map((l, j) => (j === i ? { ...l, values: { ...l.values, [c]: v } } : l)))
+  const subtotal = lines.reduce((s, l) => s + Math.round(toCents(l.quantity) * toCents(l.unit_price) / 100), 0)
+  const missing = lines.filter(l => !l.unit_price.trim() || !l.quantity.trim()).length
+  const ready = operate && !missing && (clientId || newName.trim().length >= 2)
+
+  async function create() {
+    setBusy(true)
+    try {
+      const issue = p.work_date ?? new Date().toISOString().slice(0, 10)
+      const due = new Date(Date.parse(issue) + 30 * 86400_000).toISOString().slice(0, 10)
+      const r = await api.post<{ invoice: { id: string; number: string; total: string } }>(`/api/tickets/proposals/${p.id}/invoice`, {
+        client: clientId ? { id: clientId } : { name: newName.trim(), vat_applicable: vat > 0 }, currency, vat_rate_bp: vat, issue_date: issue, due_date: due,
+        reference: p.reference, columns: p.columns,
+        lines: lines.map(l => ({ description: l.description.trim(), quantity: l.quantity.trim().replace(',', '.'), unit: l.unit.trim() || null, unit_price: l.unit_price.trim().replace(/\s/g, '').replace(',', '.'),
+          values: Object.fromEntries(Object.entries(l.values).filter(([, v]) => v.trim())) })),
+      }, { 'idempotency-key': key })
+      toast(`Projet de facture ${r.invoice.number} créé : ${r.invoice.total} TTC.`)
+      navigate(`/validations/${r.invoice.id}`)
+    } catch (err) { toast(err instanceof ApiError ? err.message : 'Erreur.', 'err'); setKey(uuid()) } finally { setBusy(false) }
+  }
+  async function dismiss() {
+    try { await api.post(`/api/tickets/proposals/${p.id}/dismiss`, {}); toast('Proposition écartée.'); await reload() }
+    catch (err) { toast(err instanceof ApiError ? err.message : 'Erreur.', 'err') }
+  }
+
+  return (
+    <div className="card">
+      <div className="card-head">
+        <div className="stack" style={{ gap: 2 }}>
+          <b>{p.client_matched ?? p.client_name ?? 'Client à préciser'}</b>
+          <span className="tiny muted">{CHANNEL[p.channel] ?? p.channel}{who(p) ? ` · ${who(p)}` : ''} · {ago(p.created_at)}{p.work_date ? ` · travail du ${date(p.work_date)}` : ''} · lu par {p.extraction_method?.replace(/^ai:/, '') ?? 'IA'}</span>
+        </div>
+        {missing > 0 ? <span className="badge alert">{missing} prix ou quantité à compléter</span> : <span className="badge green">Prête</span>}
+      </div>
+      <div className="card-pad stack" style={{ gap: 12 }}>
+        <div className="msg-body small muted">« {p.message} »</div>
+        <div className="row" style={{ flexWrap: 'wrap' }}>
+          <select className="input" style={{ maxWidth: 280 }} value={clientId} onChange={e => setClientId(e.target.value)} aria-label="Client" disabled={!operate}>
+            <option value="">Nouveau client…</option>
+            {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+          {!clientId && <input className="input" style={{ maxWidth: 260 }} value={newName} onChange={e => setNewName(e.target.value)} placeholder="Nom du nouveau client" aria-label="Nom du nouveau client" disabled={!operate} />}
+          <select className="input" style={{ maxWidth: 100 }} value={currency} onChange={e => setCurrency(e.target.value as 'USD' | 'CDF')} aria-label="Devise" disabled={!operate}><option>USD</option><option>CDF</option></select>
+          <select className="input" style={{ maxWidth: 130 }} value={vat} onChange={e => setVat(Number(e.target.value))} aria-label="TVA" disabled={!operate}><option value={1600}>TVA 16 %</option><option value={0}>Sans TVA</option></select>
+        </div>
+        <div className="table-wrap">
+          <table className="acc-table">
+            <thead><tr><th>Désignation</th>{p.columns.map(c => <th key={c}>{c}</th>)}<th className="right">Qté</th><th>Unité</th><th className="right">P.U. {currency}</th><th className="right">Montant HT</th></tr></thead>
+            <tbody>{lines.map((l, i) => (
+              <tr key={i}>
+                <td><input className="input" value={l.description} onChange={e => set(i, 'description', e.target.value)} aria-label="Désignation" disabled={!operate} /></td>
+                {p.columns.map(c => <td key={c}><input className="input" value={l.values[c] ?? ''} onChange={e => setValue(i, c, e.target.value)} aria-label={c} disabled={!operate} /></td>)}
+                <td><input className="input mono right" style={{ width: 80, ...(l.quantity ? {} : { borderColor: 'var(--alert)' }) }} value={l.quantity} onChange={e => set(i, 'quantity', e.target.value)} aria-label="Quantité" disabled={!operate} /></td>
+                <td><input className="input" style={{ width: 80 }} value={l.unit} onChange={e => set(i, 'unit', e.target.value)} aria-label="Unité" disabled={!operate} /></td>
+                <td><input className="input mono right" style={{ width: 110, ...(l.unit_price ? {} : { borderColor: 'var(--alert)' }) }} value={l.unit_price} placeholder="à compléter" onChange={e => set(i, 'unit_price', e.target.value)} aria-label="Prix unitaire" disabled={!operate} /></td>
+                <td className="right mono">{l.quantity && l.unit_price ? money(Math.round(toCents(l.quantity) * toCents(l.unit_price) / 100), '').trim() : '—'}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+        <span className="tiny muted">Aperçu : {money(subtotal, currency)} HT{vat ? `, ${money(Math.round(subtotal * vat / 10000), currency)} de TVA` : ''}. Les montants définitifs sont recalculés par l'application. Les prix proposés sont ceux écrits dans le message ; les autres restent à compléter.</span>
+        {operate && (
+          <div className="row">
+            <button className="btn primary" disabled={!ready || busy} onClick={create}>{busy ? <span className="spinner" /> : 'Créer le projet de facture (1 crédit)'}</button>
+            <button className="btn" disabled={busy} onClick={dismiss}>Écarter</button>
+          </div>
+        )}
       </div>
     </div>
   )

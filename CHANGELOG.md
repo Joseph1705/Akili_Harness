@@ -3,6 +3,30 @@
 Le numéro de version s'affiche dans l'écran « À propos ». Tant que DeepSeek Harness est en préversion et que
 l'intégration DGI n'est pas validée, les versions restent en 0.x et chaque facture porte « Document non fiscal ».
 
+## 0.7.0 — 2026-12-17 · Modèle de lecture, tout format d'exercice, factures proposées depuis les messages
+
+Décision : ADR 012 · Documentation : `docs/accounting/`.
+
+- **Modèle de lecture** (ex. `nvidia/nemotron-3.5-super-vl:free`, réglage `AKILI_OPENROUTER_MODEL_HEAVY`) complémentaire
+  du modèle de décision : il lit (découpe un récit, retrouve ce que le code n'a pas trouvé), le modèle de décision
+  classe, le code vérifie et calcule. Chaque valeur lue par le modèle doit exister dans le texte (montant, taux,
+  pourcentage, date, pièce, nom), sinon elle est rejetée et listée ; la lecture du code l'emporte. Il n'est appelé que
+  s'il peut aider (récit, date ou montant manquants, tableau illisible, ouverture ou taux introuvables). Raisonnement
+  désactivé pour les lectures rapides (OpenRouter) : 5 à 40 s au lieu de 50 à 90 s.
+- **Tout format d'exercice** : opérations en « Opération N », en tableau (Date, Pièce, Libellé, Montant), en lignes
+  datées ou en récit ; balance d'ouverture en liste ou en tableau sans « PARTIE » ; cours dans une phrase ou sur une
+  ligne ; nom de l'entreprise dans le titre. Nouvelles opérations : apport en capital, emprunt obtenu, virement
+  banque ↔ caisse (585), paiement de dettes fiscales et sociales (TVA due, CNSS, IPR…). Un règlement qui cite une
+  facture du dossier prend son sens (client ou fournisseur). Le modèle de décision tranche seulement là où les règles
+  hésitent ; une opération reconnue par les règles n'est jamais renversée, elle est signalée.
+- **Factures proposées depuis les messages** (WhatsApp, Gmail) : pour tout travail facturable (réparation, heures,
+  pièces, livraison…), l'IA propose une facture avec des **colonnes adaptées** (Technicien, Heures, Lieu ; Camion,
+  Ticket, Date…). Prix et quantités seulement s'ils sont écrits dans le message, sinon à compléter. Chargements sans
+  contrat : proposition construite par le code à partir des tickets. Onglet **Factures proposées (IA)** dans Tickets ;
+  un clic crée le projet de facture (1 crédit), validé comme les autres. Colonnes visibles à l'écran et dans le PDF.
+- Deux nouveaux cas d'essai fictifs (`fixtures/accounting/boutique-lumiere-avril-2026.md`, `stk-kasai-mai-2026.md`),
+  vérifiés au centime près, et un récit libre ; tests avec de faux serveurs, sans dépendre d'un vrai modèle.
+
 ## 0.6.0 — 2026-12-16 · Agent comptable OHADA (RDC)
 
 Conception : `docs/superpowers/specs/2026-12-16-comptabilite-ohada-design.md` · Décision : ADR 011 ·

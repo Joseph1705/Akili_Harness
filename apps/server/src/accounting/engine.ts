@@ -14,7 +14,7 @@ export const ACCOUNTS = {
   tvaFactureeVentes: '4431', tvaFactureeServices: '4432', tvaRecImmo: '4451', tvaRecAchats: '4452', tvaRecTransport: '4453', tvaRecServices: '4454',
   tvaDue: '4441', creditTva: '4449', emprunts: '162', interets: '671', fraisBancaires: '631',
   gainChange: '756', perteChange: '656', salaires: '661', chargesSociales: '664', personnel: '422', organismesSociaux: '431', impotsRetenus: '447',
-  ventesServices: '706', ventesMarchandises: '701', attente: '471', dotations: '681',
+  ventesServices: '706', ventesMarchandises: '701', attente: '471', dotations: '681', capital: '101', virementsFonds: '585',
 }
 
 const PURCHASE_ACCOUNT: Partial<Record<Nature, string>> = {
@@ -123,6 +123,7 @@ export function buildEntries(input: EngineInput): EngineResult {
   const treasuryJournal = (m: Means): Journal => (m === 'caisse' ? 'CA' : 'BQ')
 
   for (const w of dossier.warnings) note('warning', null, w)
+  for (const n of dossier.notes ?? []) note('info', n.opRef, n.message)
   // ── Opening balance ─────────────────────────────────────────────────────────────────────────────────────────
   for (const s of dossier.stocks) {
     const nature = stockNatureOf(s.label)
@@ -154,7 +155,13 @@ export function buildEntries(input: EngineInput): EngineResult {
       if (account === '24' && !assets.length) note('warning', 'AN', `Ouverture : « ${o.label} » sans détail par immobilisation : comptes et amortissements de ces biens à préciser.`)
       if (account === '24') split(assets.map(a => ({ account: a.account, cents: a.gross, label: a.label })), 'immobilisations')
       else if (account === '284') split(assets.map(a => ({ account: a.depreciationAccount, cents: a.priorDepreciation, label: `Amortissements ${a.label}` })), 'amortissements')
-      else if (account === '33') split([...stocks.values()].map(s => ({ account: s.account, cents: s.opening, label: `Stock ${s.label}` })), 'stocks')
+      else if ((account === '33' || account === '31') && !dossier.stocks.length) {
+        // "Stock de marchandises : 30 000 000" with no detail: one stock, followed through purchases and inventory.
+        const nature = stockNatureOf(o.label)
+        const s = { nature, label: o.label.replace(/^stocks?\s+(de\s+|d['’])?/i, '').replace(/^./, c => c.toUpperCase()), account: STOCK_ACCOUNT[nature]!.stock, opening: amount, purchases: 0, closing: null }
+        stocks.set(nature, s)
+        put(s.account, amount, o.label)
+      } else if (account === '33' || account === '31') split([...stocks.values()].map(s => ({ account: s.account, cents: s.opening, label: `Stock ${s.label}` })), 'stocks')
       else put(account, amount, o.label)
       if (o.sideUnknown) note('info', 'AN', `Ouverture : le sens de « ${o.label} » n'était pas indiqué ; sens usuel du compte ${account} retenu.`)
       if (/dettes? sociales|dettes? fiscales/i.test(o.label)) note('info', 'AN', `Ouverture : « ${o.label} » est un solde global, porté au compte ${account} ; sa ventilation par organisme ou par impôt est à fournir.`)
@@ -266,7 +273,7 @@ export function buildEntries(input: EngineInput): EngineResult {
         })
         if (currency !== local && openForeign > 0 && op.piece) openItems.push({ side: 'fournisseur', piece: op.piece, counterparty: op.counterparty, currency, foreignOpen: openForeign, bookRateMicro: rate.rate, account: thirdParty })
       } else {
-        const goods = /marchandises?|produits?\s+(finis|vendus)|biens/i.test(op.text)
+        const goods = /marchandises?|produits?\s+(finis|vendus)|biens/i.test(`${op.title} ${op.text}`)
         const revenue = goods ? ACCOUNTS.ventesMarchandises : ACCOUNTS.ventesServices
         const vatAccount = goods ? ACCOUNTS.tvaFactureeVentes : ACCOUNTS.tvaFactureeServices
         push(ref, {
@@ -339,6 +346,46 @@ export function buildEntries(input: EngineInput): EngineResult {
         const total = capital.cents + (interest?.cents ?? 0)
         if (!op.piece) note('info', ref, 'Pièce justificative : avis d’échéance de la banque à joindre.')
         push(ref, { date: op.date, journal: treasuryJournal(means), piece: op.piece, label: `${label}`, lines: [D(ACCOUNTS.emprunts, capital.cents, 'Remboursement du capital'), D(ACCOUNTS.interets, interest?.cents ?? 0, 'Intérêts de l’emprunt'), Cr(treasury(means), total, label)] })
+        break
+      }
+      case 'apport_capital': case 'emprunt_obtenu': {
+        const amount = op.amounts.main
+        if (!amount) { note('error', ref, 'Montant absent : aucune écriture possible.'); break }
+        if (amount.currency !== local) { note('error', ref, `Montant en ${amount.currency} : taux à confirmer, écriture en attente.`); break }
+        const means: Means = op.means ?? 'banque'
+        if (!op.means) note('info', ref, 'Compte de trésorerie non indiqué : banque retenue, à confirmer.')
+        const counterpart = c.type === 'apport_capital' ? ACCOUNTS.capital : ACCOUNTS.emprunts
+        if (c.type === 'apport_capital') note('info', ref, 'Apport libéré en numéraire porté au capital (101). Si le capital était déjà souscrit, passer par 109 / 1013 : à confirmer avec les statuts.')
+        if (!op.piece) note('info', ref, `Pièce justificative : ${c.type === 'apport_capital' ? 'procès-verbal ou acte de souscription et avis de crédit' : 'contrat de prêt et avis de crédit'} à joindre.`)
+        push(ref, { date: op.date, journal: treasuryJournal(means), piece: op.piece, label, lines: [D(treasury(means), amount.cents, label), Cr(counterpart, amount.cents, label)] })
+        break
+      }
+      case 'virement_interne': {
+        const amount = op.amounts.main
+        if (!amount) { note('error', ref, 'Montant absent : aucune écriture possible.'); break }
+        if (amount.currency !== local) { note('error', ref, `Montant en ${amount.currency} : taux à confirmer, écriture en attente.`); break }
+        const t = fold(`${op.title} ${op.text}`)
+        const toBank = /versement[^.\n]{0,40}(especes|caisse)[^.\n]{0,30}banque|depot d.especes|de la caisse vers la banque/.test(t)
+        const [from, to]: [Means, Means] = toBank ? ['caisse', 'banque'] : ['banque', 'caisse']
+        // Through 585 Virements de fonds: each journal records its own side; 585 is back to zero once both are in.
+        push(ref, { date: op.date, journal: treasuryJournal(from), piece: op.piece, label, lines: [D(ACCOUNTS.virementsFonds, amount.cents, label), Cr(treasury(from), amount.cents, label)] })
+        push(ref, { date: op.date, journal: treasuryJournal(to), piece: op.piece, label, lines: [D(treasury(to), amount.cents, label), Cr(ACCOUNTS.virementsFonds, amount.cents, label)] })
+        break
+      }
+      case 'reglement_etat_social': {
+        const amount = op.amounts.main
+        if (!amount) { note('error', ref, 'Montant absent : aucune écriture possible.'); break }
+        if (amount.currency !== local) { note('error', ref, `Montant en ${amount.currency} : taux à confirmer, écriture en attente.`); break }
+        const t = fold(`${op.title} ${op.text}`)
+        const debt = /\btva\b/.test(t) ? ACCOUNTS.tvaDue
+          : /\bcnss\b|cotisations|securite sociale|\binpp\b|\bonem\b|dettes? sociales/.test(t) ? ACCOUNTS.organismesSociaux
+            : /\bipr\b|impots? sur (les )?(salaires|remunerations)|retenues?/.test(t) ? ACCOUNTS.impotsRetenus
+              : /salaires|personnel/.test(t) ? ACCOUNTS.personnel
+                : /benefices|impot minimum/.test(t) ? '441' : '442'
+        if (debt === '442') note('warning', ref, 'Impôt ou taxe non identifié : porté au compte 442 (autres impôts et taxes), à préciser.')
+        const means: Means = op.means ?? 'banque'
+        if (!op.piece) note('info', ref, 'Pièce justificative : bordereau de paiement ou quittance à joindre.')
+        push(ref, { date: op.date, journal: treasuryJournal(means), piece: op.piece, label, lines: [D(debt, amount.cents, label), Cr(treasury(means), amount.cents, label)] })
         break
       }
       case 'frais_bancaires': {
